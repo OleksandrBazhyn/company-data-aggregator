@@ -1,0 +1,12 @@
+services:
+    api:
+        image: node:22-alpine
+        container_name: api
+        working_dir: /app
+        volumes:
+            - ./api:/app:z
+            - /app/node_modules
+        ports:
+            - "3000:3000"
+        env_file: ./api/.env
+        command: sh -c "npm ci && npm run start:dev"
