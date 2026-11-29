@@ -1,4 +1,4 @@
-import { parseEnv } from './env';
+import { parseEnv } from './env.js';
 
 describe('parseEnv', () => {
     it('uses defaults when variables are missing', () => {

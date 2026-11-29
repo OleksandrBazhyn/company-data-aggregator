@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import { type Env, parseEnv } from './env';
+import { type Env, parseEnv } from './env.js';
 
 export const ENV = Symbol('ENV');
 
