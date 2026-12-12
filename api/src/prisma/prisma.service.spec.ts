@@ -1,0 +1,100 @@
+import { jest } from '@jest/globals';
+import { Global, Injectable, Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { PrismaModule } from './prisma.module.js';
+import type { Env } from '../config/env.js';
+import { PrismaService } from './prisma.service.js';
+
+// Port 1 is never a Postgres server, so these unit tests need no database.
+const UNREACHABLE_URL = 'postgresql://user:hunter2@127.0.0.1:1/db';
+
+const get = jest.fn((_key: string) => UNREACHABLE_URL);
+const createService = () =>
+  new PrismaService({ get } as unknown as ConfigService<Env, true>);
+
+describe('PrismaService', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    get.mockClear();
+  });
+
+  it('takes the connection string from ConfigService', () => {
+    createService();
+
+    expect(get.mock.calls[0]?.[0]).toBe('DATABASE_URL');
+  });
+
+  it('fails on init when the database is unreachable', async () => {
+    const service = createService();
+
+    await expect(service.onModuleInit()).rejects.toThrow();
+    await service.$disconnect();
+  });
+
+  it('does not leak the password in the connection error', async () => {
+    const service = createService();
+
+    const error = await service.onModuleInit().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeDefined();
+    expect(String(error)).not.toContain('hunter2');
+    await service.$disconnect();
+  });
+
+  it('disconnects on destroy', async () => {
+    const service = createService();
+    const disconnect = jest.spyOn(service, '$disconnect').mockResolvedValue();
+
+    await service.onModuleDestroy();
+
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PrismaModule', () => {
+  @Global()
+  @Module({
+    providers: [{ provide: ConfigService, useValue: { get } }],
+    exports: [ConfigService],
+  })
+  class FakeConfigModule {}
+
+  @Injectable()
+  class Consumer {
+    constructor(readonly prisma: PrismaService) {}
+  }
+
+  // Deliberately does not import PrismaModule: it must be global.
+  @Module({ providers: [Consumer] })
+  class FeatureModule {}
+
+  it('makes PrismaService injectable in any module', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeConfigModule, PrismaModule, FeatureModule],
+    }).compile();
+
+    const consumer = moduleRef.get(Consumer, { strict: false });
+
+    expect(consumer.prisma).toBe(
+      moduleRef.get(PrismaService, { strict: false }),
+    );
+  });
+
+  it('disconnects when the application closes', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeConfigModule, PrismaModule],
+    }).compile();
+    const service = moduleRef.get(PrismaService, { strict: false });
+    jest.spyOn(service, 'onModuleInit').mockResolvedValue();
+    const disconnect = jest.spyOn(service, '$disconnect').mockResolvedValue();
+    await moduleRef.init();
+
+    await moduleRef.close();
+
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+});

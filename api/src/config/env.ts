@@ -1,14 +1,17 @@
 import * as z from 'zod';
 
 const envSchema = z.object({
-    // Defaults to production so a forgotten variable never enables dev behaviour.
-    NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
-    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    // Required, no default: a missing DB must fail on startup, not silently point somewhere else.
-    // The scheme check also rejects the `prisma+postgres://` URL that `prisma init` generates.
-    DATABASE_URL: z
-        .string()
-        .regex(/^postgres(ql)?:\/\//, 'must be a PostgreSQL connection string (postgresql://...)'),
+  // Defaults to production so a forgotten variable never enables dev behaviour.
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  // Required, no default: a missing DB must fail on startup, not silently point somewhere else.
+  // The scheme check also rejects the `prisma+postgres://` URL that `prisma init` generates.
+  DATABASE_URL: z
+    .string()
+    .regex(
+      /^postgres(ql)?:\/\//,
+      'must be a PostgreSQL connection string (postgresql://...)',
+    ),
 });
 
 export type Env = Readonly<z.infer<typeof envSchema>>;
@@ -19,14 +22,14 @@ export type Env = Readonly<z.infer<typeof envSchema>>;
  * only: input values are never included, so secrets cannot leak into logs.
  */
 export function parseEnv(raw: Record<string, string | undefined>): Env {
-    const result = envSchema.safeParse(raw);
+  const result = envSchema.safeParse(raw);
 
-    if (!result.success) {
-        const details = result.error.issues
-            .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
-            .join('\n');
-        throw new Error(`Invalid environment variables:\n${details}`);
-    }
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Invalid environment variables:\n${details}`);
+  }
 
-    return Object.freeze(result.data);
+  return Object.freeze(result.data);
 }
