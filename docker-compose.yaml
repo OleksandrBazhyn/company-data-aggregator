@@ -1,12 +1,38 @@
 services:
     api:
         image: node:22-alpine
-        container_name: api
         working_dir: /app
+        depends_on:
+            db:
+                condition: service_healthy
         volumes:
             - ./api:/app:z
             - /app/node_modules
         ports:
             - "3000:3000"
         env_file: ./api/.env
-        command: sh -c "npm ci && npm run start:dev"
+        environment:
+            # Overrides api/.env: inside the compose network the DB host is the service name, not localhost.
+            DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+        command: sh -c "npm ci && npm run db:generate && npm run db:deploy && npm run start:dev"
+
+    db:
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is not set, see .env.example}
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set, see .env.example}
+            POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is not set, see .env.example}
+        ports:
+            # Published only on localhost so host-side `prisma migrate dev` can reach it.
+            - "127.0.0.1:5432:5432"
+        volumes:
+            # Postgres 18+ images keep data under /var/lib/postgresql/<major>/, so mount the parent dir.
+            - pgdata:/var/lib/postgresql
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+            interval: 5s
+            timeout: 3s
+            retries: 10
+
+volumes:
+    pgdata:

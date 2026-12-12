@@ -1,38 +1,44 @@
 import { parseEnv } from './env.js';
 
+const base = { DATABASE_URL: 'postgresql://user:p%40ss@localhost:5432/db' };
+
 describe('parseEnv', () => {
-    it('uses defaults when variables are missing', () => {
-        expect(parseEnv({})).toEqual({ NODE_ENV: 'production', PORT: 3000 });
+    it('uses defaults when optional variables are missing', () => {
+        expect(parseEnv(base)).toEqual({
+            NODE_ENV: 'production',
+            PORT: 3000,
+            DATABASE_URL: base.DATABASE_URL,
+        });
     });
 
     it('coerces PORT from string to number', () => {
-        expect(parseEnv({ PORT: '4000' }).PORT).toBe(4000);
+        expect(parseEnv({ ...base, PORT: '4000' }).PORT).toBe(4000);
     });
 
     it('accepts NODE_ENV=test', () => {
-        expect(parseEnv({ NODE_ENV: 'test' }).NODE_ENV).toBe('test');
+        expect(parseEnv({ ...base, NODE_ENV: 'test' }).NODE_ENV).toBe('test');
     });
 
     it('drops unknown variables', () => {
-        expect(parseEnv({ PATH: '/usr/bin', SECRET: 'x' })).not.toHaveProperty('SECRET');
+        expect(parseEnv({ ...base, PATH: '/usr/bin', SECRET: 'x' })).not.toHaveProperty('SECRET');
     });
 
     it('returns a frozen object', () => {
-        expect(Object.isFrozen(parseEnv({}))).toBe(true);
+        expect(Object.isFrozen(parseEnv(base))).toBe(true);
     });
 
     it('throws on invalid NODE_ENV and names the variable', () => {
-        expect(() => parseEnv({ NODE_ENV: 'invalid' })).toThrow(/NODE_ENV/);
+        expect(() => parseEnv({ ...base, NODE_ENV: 'invalid' })).toThrow(/NODE_ENV/);
     });
 
     it.each(['abc', '-1', '3.5', '0', '65536'])('throws on invalid PORT %p', (port) => {
-        expect(() => parseEnv({ PORT: port })).toThrow(/PORT/);
+        expect(() => parseEnv({ ...base, PORT: port })).toThrow(/PORT/);
     });
 
     it('does not leak the rejected value into the error message', () => {
         let error: Error | undefined;
         try {
-            parseEnv({ NODE_ENV: 'super-secret-value' });
+            parseEnv({ ...base, NODE_ENV: 'super-secret-value' });
         } catch (e) {
             error = e as Error;
         }
@@ -40,5 +46,43 @@ describe('parseEnv', () => {
         expect(error).toBeInstanceOf(Error);
         expect(error?.message).toContain('NODE_ENV');
         expect(error?.message).not.toContain('super-secret-value');
+    });
+
+    describe('DATABASE_URL', () => {
+        it('is required and named in the error when missing', () => {
+            expect(() => parseEnv({})).toThrow(/DATABASE_URL/);
+        });
+
+        it('rejects an empty string', () => {
+            expect(() => parseEnv({ DATABASE_URL: '' })).toThrow(/DATABASE_URL/);
+        });
+
+        it.each(['postgresql://u:p@localhost:5432/db', 'postgres://u:p@db:5432/db?schema=public'])(
+            'accepts %p',
+            (url) => {
+                expect(parseEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+            },
+        );
+
+        it.each([
+            'prisma+postgres://localhost:51213/?api_key=abc',
+            'mysql://u:p@localhost:3306/db',
+            'file:./dev.db',
+            'localhost:5432',
+        ])('rejects %p', (url) => {
+            expect(() => parseEnv({ DATABASE_URL: url })).toThrow(/DATABASE_URL/);
+        });
+
+        it('does not leak the password of a rejected URL', () => {
+            let error: Error | undefined;
+            try {
+                parseEnv({ DATABASE_URL: 'mysql://user:hunter2@localhost/db' });
+            } catch (e) {
+                error = e as Error;
+            }
+
+            expect(error?.message).toContain('DATABASE_URL');
+            expect(error?.message).not.toContain('hunter2');
+        });
     });
 });

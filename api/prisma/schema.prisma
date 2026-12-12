@@ -1,0 +1,159 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id              String    @id @default(uuid())
+  // Stored in lower case: the application normalizes it before writing.
+  email           String    @unique
+  emailVerifiedAt DateTime?
+  name            String?
+  role            Role      @default(USER)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+
+  accounts Account[]
+  sessions Session[]
+}
+
+enum AuthProvider {
+  GOOGLE
+  PASSWORD
+}
+
+model Account {
+  id                String       @id @default(uuid())
+  userId            String
+  provider          AuthProvider
+  // GOOGLE: the `sub` claim. PASSWORD: userId, so that changing the email breaks nothing.
+  providerAccountId String
+  passwordHash      String?
+  createdAt         DateTime     @default(now())
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@unique([userId, provider])
+}
+
+// One refresh token; only its hash is stored.
+model Session {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Company {
+  edrpou    String   @id
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  certificates Certificate[]
+  licenses     License[]
+  vatInfo      VatInfo[]
+}
+
+enum CertPurpose {
+  SIGN
+  ENCRYPT
+  UNKNOWN
+}
+
+// Only what the provider reports; `expiring` / `expired` are computed on read.
+enum CertStatus {
+  ACTIVE
+  BLOCKED
+  REVOKED
+  UNKNOWN
+}
+
+model Certificate {
+  serial      String
+  // Provider name, so mock and real records never overwrite each other.
+  source      String
+  edrpou      String
+  name        String
+  type        String
+  storageType String?
+  crypt       CertPurpose @default(UNKNOWN)
+  status      CertStatus  @default(UNKNOWN)
+  startDate   DateTime?   @db.Date
+  endDate     DateTime?   @db.Date
+  ipn         String?
+  adminReg    String?
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  company     Company     @relation(fields: [edrpou], references: [edrpou], onDelete: Cascade)
+
+  @@id([source, serial])
+  @@index([edrpou])
+  @@index([endDate])
+}
+
+enum LicenseType {
+  LOCAL
+  NETWORK
+  OTHER
+}
+
+model License {
+  id         String      @id @default(uuid())
+  source     String
+  edrpou     String
+  externalId String
+  dealerName String?
+  type       LicenseType @default(OTHER)
+  issuedAt   DateTime?   @db.Date
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  company    Company     @relation(fields: [edrpou], references: [edrpou], onDelete: Cascade)
+
+  modules LicenseModule[]
+
+  @@unique([source, edrpou, externalId])
+  @@index([edrpou])
+}
+
+model LicenseModule {
+  id        String   @id @default(uuid())
+  licenseId String
+  name      String
+  expiresAt DateTime @db.Date
+  license   License  @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+
+  @@unique([licenseId, name])
+  @@index([expiresAt])
+}
+
+// One row per provider; no row means VAT status has not been checked yet.
+model VatInfo {
+  source           String
+  edrpou           String
+  isPayer          Boolean
+  vatNumber        String?
+  registrationDate DateTime? @db.Date
+  checkedAt        DateTime
+  company          Company   @relation(fields: [edrpou], references: [edrpou], onDelete: Cascade)
+
+  @@id([source, edrpou])
+  @@index([edrpou])
+}

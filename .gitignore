@@ -38,5 +38,15 @@ Thumbs.db
 tmp/
 temp/
 
-# Superpowers (AI planning docs)
+# AI docs
 docs/superpowers/
+api/.agents/
+api/.claude/
+api/.cursor/
+api/.devin/
+api/.windsurf/
+CLAUDE.md
+api/skills-lock.json
+
+# Generated files
+api/src/generated/prisma/

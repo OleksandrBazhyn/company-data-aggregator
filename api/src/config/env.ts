@@ -4,6 +4,11 @@ const envSchema = z.object({
     // Defaults to production so a forgotten variable never enables dev behaviour.
     NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    // Required, no default: a missing DB must fail on startup, not silently point somewhere else.
+    // The scheme check also rejects the `prisma+postgres://` URL that `prisma init` generates.
+    DATABASE_URL: z
+        .string()
+        .regex(/^postgres(ql)?:\/\//, 'must be a PostgreSQL connection string (postgresql://...)'),
 });
 
 export type Env = Readonly<z.infer<typeof envSchema>>;
