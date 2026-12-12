@@ -9,7 +9,7 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
-  constructor(private readonly configService: ConfigService<Env, true>) {
+  constructor(configService: ConfigService<Env, true>) {
     const adapter = new PrismaPg({
       connectionString: configService.get('DATABASE_URL', { infer: true }),
       // pg waits forever by default, which would hang the startup instead of failing it.
@@ -20,6 +20,7 @@ export class PrismaService
 
   async onModuleInit(): Promise<void> {
     await this.$connect();
+    // With a driver adapter `$connect()` does not reach the database, a query does.
     await this.$executeRaw`SELECT 1`;
   }
 
