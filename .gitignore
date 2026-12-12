@@ -50,3 +50,6 @@ api/skills-lock.json
 
 # Generated files
 api/src/generated/prisma/
+
+# Docs
+docs/providers-context.md

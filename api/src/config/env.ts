@@ -12,6 +12,17 @@ const envSchema = z.object({
       /^postgres(ql)?:\/\//,
       'must be a PostgreSQL connection string (postgresql://...)',
     ),
+  // Comma-separated names of the enabled data providers.
+  PROVIDERS: z
+    .string()
+    .default('mock')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string()).min(1, 'must name at least one provider')),
 });
 
 export type Env = Readonly<z.infer<typeof envSchema>>;

@@ -8,6 +8,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'production',
       PORT: 3000,
       DATABASE_URL: base.DATABASE_URL,
+      PROVIDERS: ['mock'],
     });
   });
 
@@ -90,6 +91,20 @@ describe('parseEnv', () => {
 
       expect(error?.message).toContain('DATABASE_URL');
       expect(error?.message).not.toContain('hunter2');
+    });
+  });
+
+  describe('PROVIDERS', () => {
+    it('splits a comma-separated list and trims the names', () => {
+      const env = parseEnv({ ...base, PROVIDERS: 'mock, open-registry,' });
+
+      expect(env.PROVIDERS).toEqual(['mock', 'open-registry']);
+    });
+
+    it.each(['', ' , '])('rejects an empty list %p', (value) => {
+      expect(() => parseEnv({ ...base, PROVIDERS: value })).toThrow(
+        /PROVIDERS/,
+      );
     });
   });
 });
