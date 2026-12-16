@@ -35,7 +35,7 @@ describe('MockProvider', () => {
     const first = await found('12345678');
     const second = await found('87654321');
 
-    expect(first.data.profile?.name).not.toBe(second.data.profile?.name);
+    expect(first.data.name).not.toBe(second.data.name);
     expect(first.data.certificates?.[0]?.serial).not.toBe(
       second.data.certificates?.[0]?.serial,
     );

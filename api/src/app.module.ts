@@ -4,7 +4,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { parseEnv } from './config/env.js';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { ProvidersModule } from './providers/providers.module.js';
+import { CompaniesModule } from './companies/companies.module.js';
 
 @Module({
   imports: [
@@ -14,7 +14,7 @@ import { ProvidersModule } from './providers/providers.module.js';
       validate: (raw) => parseEnv(raw as Record<string, string | undefined>),
     }),
     PrismaModule,
-    ProvidersModule,
+    CompaniesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

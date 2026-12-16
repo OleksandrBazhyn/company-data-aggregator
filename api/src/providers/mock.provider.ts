@@ -18,7 +18,7 @@ export interface MockOptions {
 export class MockProvider implements CompanyDataProvider {
   readonly name = 'mock';
   readonly categories: readonly DataCategory[] = [
-    'profile',
+    'name',
     'licenses',
     'certificates',
     'vat',
@@ -58,7 +58,7 @@ export class MockProvider implements CompanyDataProvider {
       status: 'found',
       fetchedAt,
       data: {
-        profile: { edrpou: code, name: `Demo-company ${code}` },
+        name: `Demo-company ${code}`,
         licenses: licenses(code, now),
         certificates: certificates(code, seed, now),
         vat: vat(seed),

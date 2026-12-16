@@ -1,13 +1,9 @@
-import type {
-  Certificate,
-  CompanyProfile,
-  License,
-  VatInfo,
-} from '../domain/types.js';
+import type { Certificate, License, VatInfo } from '../domain/types.js';
 
 /** What a source knows about a company; a source may cover only a part of it. */
 export interface ProviderResult {
-  profile?: CompanyProfile;
+  /** Company name; not every source knows it. */
+  name?: string;
   licenses?: License[];
   certificates?: Certificate[];
   vat?: VatInfo;

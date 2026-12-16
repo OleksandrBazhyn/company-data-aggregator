@@ -39,6 +39,15 @@ export function certificateStatus(
   return endDate === null ? 'unknown' : expiryStatus(endDate, now);
 }
 
+export function isIsoDay(value: string): boolean {
+  try {
+    parseIsoDay(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Returns UTC midnight of a `YYYY-MM-DD` string, in milliseconds. */
 function parseIsoDay(value: string): number {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN;

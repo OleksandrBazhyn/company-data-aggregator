@@ -1,0 +1,167 @@
+import {
+  BadGatewayException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { dedupeLicenses } from '../domain/dedupe.js';
+import { certificateStatus, expiryStatus, isIsoDay } from '../domain/status.js';
+import type {
+  Certificate,
+  CertificateStatus,
+  ExpiryStatus,
+  License,
+  LicenseModule,
+  VatInfo,
+} from '../domain/types.js';
+import {
+  COMPANY_PROVIDERS,
+  type CompanyDataProvider,
+  type DataCategory,
+  type ProviderFailureReason,
+  type ProviderResponse,
+} from '../providers/provider.interface.js';
+
+const PROVIDER_TIMEOUT_MS = 5000;
+
+type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
+
+export interface SourceState {
+  status: ProviderResponse['status'];
+  unavailable?: readonly DataCategory[];
+  error?: ProviderFailureReason;
+}
+
+export interface CompanyLookup {
+  edrpou: string;
+  name: string | null;
+  vat: VatInfo | null;
+  licenses: License[];
+  /** Modules of all licenses, one per name, the latest expiry. */
+  modules: ModuleWithStatus[];
+  certificates: (Omit<Certificate, 'status'> & {
+    status: CertificateStatus;
+  })[];
+  sources: Record<string, SourceState>;
+}
+
+@Injectable()
+export class CompaniesService {
+  private readonly logger = new Logger(CompaniesService.name);
+
+  constructor(
+    @Inject(COMPANY_PROVIDERS)
+    private readonly providers: CompanyDataProvider[],
+  ) {}
+
+  async lookup(code: string): Promise<CompanyLookup> {
+    const answers = await Promise.all(
+      this.providers.map(async (provider) => ({
+        name: provider.name,
+        response: await this.ask(provider, code),
+      })),
+    );
+
+    const sources = Object.fromEntries(
+      answers.map(({ name, response }) => [name, toSourceState(response)]),
+    );
+    const found = answers.flatMap(({ response }) =>
+      response.status === 'found' ? [response.data] : [],
+    );
+
+    if (found.length === 0) {
+      // Only a unanimous "not found" proves that there is no such company.
+      if (answers.every((a) => a.response.status === 'not_found')) {
+        throw new NotFoundException(`Company ${code} not found`);
+      }
+      throw new BadGatewayException('Data sources could not answer');
+    }
+
+    const now = new Date();
+    const licenses = found.flatMap((data) => data.licenses ?? []);
+    const certificates = found.flatMap((data) => data.certificates ?? []);
+
+    return {
+      edrpou: code,
+      name: found.find((data) => data.name)?.name ?? null,
+      vat: found.find((data) => data.vat)?.vat ?? null,
+      licenses,
+      modules: summarizeModules(
+        licenses.flatMap((l) => l.modules),
+        now,
+      ),
+      certificates: certificates.map((c) => ({
+        ...c,
+        // A malformed date is as good as no date: the status becomes `unknown`.
+        status: certificateStatus(
+          c.endDate !== null && !isIsoDay(c.endDate)
+            ? { ...c, endDate: null }
+            : c,
+          now,
+        ),
+      })),
+      sources,
+    };
+  }
+
+  /** Never rejects: one broken source must not fail the whole lookup. */
+  private async ask(
+    provider: CompanyDataProvider,
+    code: string,
+  ): Promise<ProviderResponse> {
+    // The signal only asks the provider to stop, so the race enforces the deadline.
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<ProviderResponse>((resolve) => {
+      timer = setTimeout(() => {
+        resolve({ status: 'failed', reason: 'timeout' });
+        controller.abort();
+      }, PROVIDER_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([
+        provider.fetch(code, { signal: controller.signal }),
+        deadline,
+      ]);
+    } catch (error) {
+      // A rejection is a bug in the provider. None of the reasons describes
+      // that exactly; `parse` (we could not process the answer) is the closest.
+      this.logger.error(`Provider "${provider.name}" rejected`, error);
+      return { status: 'failed', reason: 'parse' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function summarizeModules(
+  modules: readonly LicenseModule[],
+  now: Date,
+): ModuleWithStatus[] {
+  // Dates are compared as strings, so a malformed one could beat a valid one.
+  const valid = dedupeLicenses(modules.filter((m) => isIsoDay(m.expiresAt)));
+  const known = new Set(valid.map((m) => m.name));
+  const malformed = dedupeLicenses(
+    modules.filter((m) => !isIsoDay(m.expiresAt) && !known.has(m.name)),
+  );
+
+  return [
+    ...valid.map((m) => ({ ...m, status: expiryStatus(m.expiresAt, now) })),
+    ...malformed.map((m) => ({ ...m, status: 'unknown' as const })),
+  ];
+}
+
+function toSourceState(response: ProviderResponse): SourceState {
+  switch (response.status) {
+    case 'failed':
+      return { status: 'failed', error: response.reason };
+    case 'found':
+      return response.unavailable
+        ? { status: 'found', unavailable: response.unavailable }
+        : { status: 'found' };
+    default:
+      return { status: response.status };
+  }
+}

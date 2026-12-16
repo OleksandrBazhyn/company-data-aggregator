@@ -3,12 +3,6 @@ export type ExpiryStatus = 'active' | 'expiring' | 'expired';
 export type CertificateStatus =
   ExpiryStatus | 'revoked' | 'blocked' | 'unknown';
 
-export interface CompanyProfile {
-  edrpou: string;
-  /** Not every source knows the name. */
-  name?: string;
-}
-
 /** What is needed to tell whether a certificate can still be used. */
 export interface CertificateValidity {
   status: 'ACTIVE' | 'BLOCKED' | 'REVOKED' | 'UNKNOWN';
