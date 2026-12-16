@@ -1,10 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
 import { parseEnv } from './config/env.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { CompaniesModule } from './companies/companies.module.js';
+import { HealthModule } from './health/health.module.js';
 
 @Module({
   imports: [
@@ -15,8 +14,7 @@ import { CompaniesModule } from './companies/companies.module.js';
     }),
     PrismaModule,
     CompaniesModule,
+    HealthModule,
   ],
-  controllers: [AppController],
-  providers: [AppService],
 })
 export class AppModule {}
