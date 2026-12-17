@@ -36,7 +36,14 @@ export function certificateStatus(
   if (status === 'REVOKED') return 'revoked';
   if (status === 'BLOCKED') return 'blocked';
 
-  return endDate === null ? 'unknown' : expiryStatus(endDate, now);
+  if (endDate === null) return 'unknown';
+
+  const byDate = expiryStatus(endDate, now);
+  // Fail closed: without a verdict it may have been revoked, so the date can
+  // prove that the certificate is dead, but not that it is valid.
+  if (status === 'UNKNOWN' && byDate !== 'expired') return 'unknown';
+
+  return byDate;
 }
 
 export function isIsoDay(value: string): boolean {
