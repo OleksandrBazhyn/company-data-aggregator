@@ -72,10 +72,11 @@ describe('certificateStatus', () => {
     ['BLOCKED', '2030-01-01', 'blocked'],
     ['BLOCKED', '2020-01-01', 'blocked'],
     ['BLOCKED', null, 'blocked'],
-    // no verdict: the date is all we have
+    // no verdict: the date can prove that it is dead, but not that it is valid
     ['UNKNOWN', '2026-11-26', 'expired'],
-    ['UNKNOWN', '2027-01-26', 'expiring'],
-    ['UNKNOWN', '2030-01-01', 'active'],
+    ['UNKNOWN', '2026-11-27', 'unknown'], // the last day is not over yet
+    ['UNKNOWN', '2027-01-26', 'unknown'],
+    ['UNKNOWN', '2030-01-01', 'unknown'],
     // no date: nothing to compute from
     ['ACTIVE', null, 'unknown'],
     ['UNKNOWN', null, 'unknown'],
