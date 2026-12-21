@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Blocks added lines that name the employer or real data sources (see CLAUDE.md, D-2).
+words="$(git rev-parse --show-toplevel)/.forbidden-words"
+
+if [[ ! -s "$words" ]]; then
+  echo "pre-commit: .forbidden-words is missing or empty; create it (one word per line)." >&2
+  exit 1
+fi
+
+if matches=$(git diff --cached -U0 --no-color | grep -E '^\+' | grep -iF -f "$words"); then
+  echo "pre-commit: forbidden words in staged changes:" >&2
+  echo "$matches" >&2
+  exit 1
+fi

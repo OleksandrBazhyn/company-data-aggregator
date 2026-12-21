@@ -1,13 +1,13 @@
 # Company Data Aggregator
 
-A NestJS backend that will collect data about a company by its EDRPOU code (the Ukrainian company registry number) from several providers, with Redis caching and JWT auth. All demo data is fictional.
+Company data collected by registry code from several sources whose data is good but whose availability is not. The point of the project is what happens when a source is slow, down or lying: caching, last-known data marked as such, circuit breaking and alerts. All demo data is fictional.
 
 ## Status
 
 Work in progress.
 
-- **Done:** environment validation, Postgres schema and migrations (Prisma), domain logic (expiry status, license deduplication).
-- **Planned:** data providers, caching, the lookup API, auth, public deployment.
+- **Done:** environment validation, Postgres schema and migrations (Prisma), domain logic (expiry status, license deduplication, certificate enrichment), provider interface with a mock provider, `GET /companies/:edrpou`, health check, Swagger.
+- **Planned:** resilience layer, webhook alerts, auth and roles, web UI, public demo. See the [plan](docs/plan.md) and [decisions](docs/decisions.md) (in Ukrainian).
 
 ## Run locally
 
