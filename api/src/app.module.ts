@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { parseEnv } from './config/env.js';
+import { LoggingModule } from './logging/logging.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { CompaniesModule } from './companies/companies.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -12,6 +13,7 @@ import { HealthModule } from './health/health.module.js';
       // Fails fast on startup; zod error lists variable names only, never values.
       validate: (raw) => parseEnv(raw as Record<string, string | undefined>),
     }),
+    LoggingModule,
     PrismaModule,
     CompaniesModule,
     HealthModule,

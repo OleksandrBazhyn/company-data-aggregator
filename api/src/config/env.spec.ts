@@ -8,6 +8,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'production',
       PORT: 3000,
       DATABASE_URL: base.DATABASE_URL,
+      LOG_LEVEL: 'info',
       PROVIDERS: ['mock'],
     });
   });
@@ -54,6 +55,12 @@ describe('parseEnv', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error?.message).toContain('NODE_ENV');
     expect(error?.message).not.toContain('super-secret-value');
+  });
+
+  it('rejects an unknown LOG_LEVEL', () => {
+    expect(() => parseEnv({ ...base, LOG_LEVEL: 'verbose' })).toThrow(
+      /LOG_LEVEL/,
+    );
   });
 
   describe('DATABASE_URL', () => {
