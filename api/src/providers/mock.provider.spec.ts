@@ -1,6 +1,7 @@
 import { dedupeLicenses } from '../domain/dedupe.js';
 import { certificateStatus } from '../domain/status.js';
 import { MockProvider } from './mock.provider.js';
+import type { CompanyDataProvider } from './provider.interface.js';
 
 const NOW = new Date('2026-11-27T12:00:00Z');
 const mock = (now = NOW) => new MockProvider({ now: () => now, delayMs: 0 });
@@ -21,10 +22,21 @@ describe('MockProvider', () => {
     });
   });
 
+  it('is a primary source with the default timeout', () => {
+    const provider: CompanyDataProvider = mock();
+
+    expect(provider.role).toBe('primary');
+    expect(provider.timeoutMs).toBeUndefined();
+  });
+
   it('simulates a broken source as failed', async () => {
     const response = await mock().fetch('99999999');
 
-    expect(response).toEqual({ status: 'failed', reason: 'network' });
+    expect(response).toEqual({
+      status: 'failed',
+      errorClass: 'transient',
+      reason: 'network',
+    });
   });
 
   it('returns the same data for the same code', async () => {
@@ -92,6 +104,10 @@ describe('MockProvider', () => {
       signal: AbortSignal.timeout(5),
     });
 
-    expect(response).toEqual({ status: 'failed', reason: 'timeout' });
+    expect(response).toEqual({
+      status: 'failed',
+      errorClass: 'transient',
+      reason: 'timeout',
+    });
   });
 });

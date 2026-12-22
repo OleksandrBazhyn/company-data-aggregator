@@ -16,6 +16,33 @@ export type ProviderFailureReason =
   'timeout' | 'network' | 'http' | 'parse' | 'auth';
 
 /**
+ * Decides what the service may do about a failure (D-10), while the reason only
+ * names what happened:
+ * - `transient`: timeout, network, 408, 429, 5xx; worth retrying.
+ * - `blocked`: access denied (403), possibly by the address of the host.
+ * - `bad_content`: an answer without the expected data.
+ * - `our_fault`: our request, input or key was rejected; old data must not hide it.
+ */
+export type ProviderErrorClass =
+  'transient' | 'blocked' | 'bad_content' | 'our_fault';
+
+export interface ProviderFailure {
+  status: 'failed';
+  errorClass: ProviderErrorClass;
+  reason: ProviderFailureReason;
+  /** Absent when the source gave no HTTP answer. */
+  httpStatus?: number;
+}
+
+/**
+ * `primary` is asked for every lookup, `auxiliary` only adds details to data of
+ * other sources, `fallback` stands in when a primary source fails.
+ */
+export type ProviderRole = 'primary' | 'auxiliary' | 'fallback';
+
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 5000;
+
+/**
  * "No data" and "broken source" are different answers, so both are explicit.
  * Expected failures are returned, not thrown; a rejected promise means a bug.
  */
@@ -31,7 +58,7 @@ export type ProviderResponse =
   | { status: 'not_found'; fetchedAt: string }
   /** The source answered, but it is impossible to tell either way. */
   | { status: 'unknown'; fetchedAt: string }
-  | { status: 'failed'; reason: ProviderFailureReason };
+  | ProviderFailure;
 
 export interface FetchOptions {
   /** Carries the deadline and cancellation of one call. */
@@ -44,6 +71,9 @@ export interface CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   /** How long a result is fresh, and how long it may be served if the source fails. */
   readonly ttl: { readonly freshSec: number; readonly staleSec: number };
+  readonly role: ProviderRole;
+  /** Sources with a login may need far more than the default (D-12). */
+  readonly timeoutMs?: number;
   /** `code` is an EDRPOU or a FOP tax number, already validated by the caller. */
   fetch(code: string, options?: FetchOptions): Promise<ProviderResponse>;
 }

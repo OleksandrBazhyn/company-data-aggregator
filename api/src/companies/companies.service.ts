@@ -19,17 +19,18 @@ import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
   type DataCategory,
+  DEFAULT_PROVIDER_TIMEOUT_MS,
+  type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
 } from '../providers/provider.interface.js';
-
-const PROVIDER_TIMEOUT_MS = 5000;
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
 
 export interface SourceState {
   status: ProviderResponse['status'];
   unavailable?: readonly DataCategory[];
+  errorClass?: ProviderErrorClass;
   error?: ProviderFailureReason;
 }
 
@@ -115,9 +116,13 @@ export class CompaniesService {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<ProviderResponse>((resolve) => {
       timer = setTimeout(() => {
-        resolve({ status: 'failed', reason: 'timeout' });
+        resolve({
+          status: 'failed',
+          errorClass: 'transient',
+          reason: 'timeout',
+        });
         controller.abort();
-      }, PROVIDER_TIMEOUT_MS);
+      }, provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS);
     });
 
     try {
@@ -129,7 +134,7 @@ export class CompaniesService {
       // A rejection is a bug in the provider. None of the reasons describes
       // that exactly; `parse` (we could not process the answer) is the closest.
       this.logger.error(`Provider "${provider.name}" rejected`, error);
-      return { status: 'failed', reason: 'parse' };
+      return { status: 'failed', errorClass: 'bad_content', reason: 'parse' };
     } finally {
       clearTimeout(timer);
     }
@@ -156,7 +161,11 @@ function summarizeModules(
 function toSourceState(response: ProviderResponse): SourceState {
   switch (response.status) {
     case 'failed':
-      return { status: 'failed', error: response.reason };
+      return {
+        status: 'failed',
+        errorClass: response.errorClass,
+        error: response.reason,
+      };
     case 'found':
       return response.unavailable
         ? { status: 'found', unavailable: response.unavailable }
