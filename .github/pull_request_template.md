@@ -1,25 +1,25 @@
-## Підзадача
-<!-- ID і назва з docs/plan.md. Залежить від: PR #… або «—». -->
+## Task
+<!-- ID and title from docs/plan.md. Depends on: PR #… or "—". -->
 
-## Що зроблено і чому
-<!-- 3–7 пунктів, кожен із джерелом: D-x, FR-x або файл:рядок. -->
+## What and why
+<!-- 3–7 bullets, each with its source: D-x, FR-x or file:line. -->
 
-## Критерії «Готово»
+## Acceptance criteria
 - [ ] …
 
-## Рішення, ухвалені під час роботи
-<!-- Варіанти, що обрано, чому. «—», якщо немає. -->
+## Decisions made along the way
+<!-- Options, the one taken, why. "—" if none. -->
 
-## Перевірено
+## Verification
 - `npm run lint`
 - `npm test`
 - `npm run test:e2e`
 - `npm run build`
 
-## Рев'ю
-<!-- Що знайдено і що з цим зроблено; що свідомо лишилось. -->
+## Review
+<!-- What was found and what was done about it; what was left on purpose. -->
 
-## Для розуміння
-<!-- 1–2 питання про ключове в цій зміні. -->
+## Questions to check understanding
+<!-- 1–2 questions about the key point of the change. -->
 
-## Поза цим PR
+## Out of scope
