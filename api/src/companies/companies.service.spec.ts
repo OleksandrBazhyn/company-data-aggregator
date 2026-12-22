@@ -69,6 +69,27 @@ describe('CompaniesService.lookup', () => {
     });
   });
 
+  it.each([true, false])(
+    'passes refresh=%s to the providers',
+    async (refresh) => {
+      const fetch = jest
+        .fn<CompanyDataProvider['fetch']>()
+        .mockResolvedValue(found({}));
+
+      await new CompaniesService([{ ...fake('a', unknown), fetch }]).lookup(
+        CODE,
+        {
+          refresh,
+        },
+      );
+
+      expect(fetch).toHaveBeenCalledWith(
+        CODE,
+        expect.objectContaining({ refresh }),
+      );
+    },
+  );
+
   describe('when a source never answers', () => {
     // Ignores the signal on purpose: the deadline must not depend on the provider.
     const hanging: CompanyDataProvider = {

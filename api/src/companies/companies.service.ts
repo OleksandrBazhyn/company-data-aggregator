@@ -20,6 +20,7 @@ import {
   type CompanyDataProvider,
   type DataCategory,
   DEFAULT_PROVIDER_TIMEOUT_MS,
+  type FetchOptions,
   type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
@@ -56,11 +57,14 @@ export class CompaniesService {
     private readonly providers: CompanyDataProvider[],
   ) {}
 
-  async lookup(code: string): Promise<CompanyLookup> {
+  async lookup(
+    code: string,
+    { refresh }: Pick<FetchOptions, 'refresh'> = {},
+  ): Promise<CompanyLookup> {
     const answers = await Promise.all(
       this.providers.map(async (provider) => ({
         name: provider.name,
-        response: await this.ask(provider, code),
+        response: await this.ask(provider, code, refresh),
       })),
     );
 
@@ -110,6 +114,7 @@ export class CompaniesService {
   private async ask(
     provider: CompanyDataProvider,
     code: string,
+    refresh: boolean | undefined,
   ): Promise<ProviderResponse> {
     // The signal only asks the provider to stop, so the race enforces the deadline.
     const controller = new AbortController();
@@ -127,7 +132,7 @@ export class CompaniesService {
 
     try {
       return await Promise.race([
-        provider.fetch(code, { signal: controller.signal }),
+        provider.fetch(code, { signal: controller.signal, refresh }),
         deadline,
       ]);
     } catch (error) {

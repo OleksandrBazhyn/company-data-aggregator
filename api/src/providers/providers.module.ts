@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
+import {
+  type CacheEntry,
+  CachedProvider,
+} from '../resilience/cached-provider.js';
+import { MemoryStore } from '../resilience/memory-store.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
@@ -23,6 +28,7 @@ function createProviders(
   config: ConfigService<Env, true>,
 ): CompanyDataProvider[] {
   const names = new Set(config.get('PROVIDERS', { infer: true }));
+  const cache = new MemoryStore<CacheEntry>();
 
   return [...names].map((name) => {
     const create = AVAILABLE.get(name);
@@ -32,7 +38,7 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    return create(config);
+    return new CachedProvider(create(config), cache);
   });
 }
 
