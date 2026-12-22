@@ -4,6 +4,40 @@
     "typescript/no-explicit-any": "error",
     "typescript/no-floating-promises": "error"
   },
+  "overrides": [
+    {
+      "files": ["**/*.spec.ts"],
+      "plugins": ["jest"],
+      "rules": {
+        "jest/no-focused-tests": "error",
+        "jest/no-disabled-tests": "error",
+        "jest/expect-expect": "off",
+        "jest/require-to-throw-message": "off"
+      }
+    },
+    {
+      "files": ["**/*.e2e-spec.ts"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          { "object": "it", "property": "only" },
+          { "object": "it", "property": "skip" },
+          { "object": "test", "property": "only" },
+          { "object": "test", "property": "skip" },
+          { "object": "describe", "property": "only" },
+          { "object": "describe", "property": "skip" }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "fit",
+          "fdescribe",
+          "xit",
+          "xtest",
+          "xdescribe"
+        ]
+      }
+    }
+  ],
   "env": {
     "node": true
   }
