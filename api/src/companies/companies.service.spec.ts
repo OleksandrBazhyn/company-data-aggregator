@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import { BadGatewayException, NotFoundException } from '@nestjs/common';
+import { MockProvider } from '../providers/mock.provider.js';
 import type {
   CompanyDataProvider,
   ProviderResponse,
@@ -134,6 +135,29 @@ describe('CompaniesService.lookup', () => {
         expect(signal?.aborted).toBe(true);
       },
     );
+
+    it('sees a slowed down mock as a transient timeout', async () => {
+      let result: unknown = 'still waiting';
+      void lookup(
+        fake('a', found({})),
+        new MockProvider({ fault: 'slow' }),
+      ).then((r) => {
+        result = r;
+      });
+
+      await jest.advanceTimersByTimeAsync(5000);
+
+      expect(result).toMatchObject({
+        sources: {
+          mock: {
+            status: 'failed',
+            errorClass: 'transient',
+            error: 'timeout',
+          },
+        },
+      });
+      expect(jest.getTimerCount()).toBe(0);
+    });
 
     it('leaves no timer behind when the source answers in time', async () => {
       await lookup(fake('a', found({})));

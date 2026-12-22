@@ -9,6 +9,7 @@ describe('parseEnv', () => {
       PORT: 3000,
       DATABASE_URL: base.DATABASE_URL,
       PROVIDERS: ['mock'],
+      MOCK_FAULT: 'none',
     });
   });
 

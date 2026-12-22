@@ -1,15 +1,22 @@
+import { jest } from '@jest/globals';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
+  type ProviderResponse,
 } from './provider.interface.js';
 import { ProvidersModule } from './providers.module.js';
 
 // Goes through the real ConfigModule, so the parsed array is what gets injected.
-async function load(providers: string): Promise<CompanyDataProvider[]> {
+async function load(
+  providers: string,
+  fault?: string,
+): Promise<CompanyDataProvider[]> {
   process.env['PROVIDERS'] = providers;
+  if (fault === undefined) delete process.env['MOCK_FAULT'];
+  else process.env['MOCK_FAULT'] = fault;
   process.env['DATABASE_URL'] = 'postgresql://u:p@localhost:5432/db';
 
   const moduleRef = await Test.createTestingModule({
@@ -30,6 +37,7 @@ describe('ProvidersModule', () => {
   const original = {
     PROVIDERS: process.env['PROVIDERS'],
     DATABASE_URL: process.env['DATABASE_URL'],
+    MOCK_FAULT: process.env['MOCK_FAULT'],
   };
   // Assigning `undefined` to process.env stores the string "undefined".
   afterEach(() => {
@@ -47,5 +55,68 @@ describe('ProvidersModule', () => {
 
   it('fails on startup for an unknown provider', async () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
+  });
+
+  describe('MOCK_FAULT', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    // The clock is faked after loading: the delays of the mock are the only timers.
+    async function ask(fault: string | undefined) {
+      const [mock] = await load('mock', fault);
+      jest.useFakeTimers();
+      const answer: { response?: ProviderResponse } = {};
+      void mock!.fetch('12345678').then((response) => {
+        answer.response = response;
+      });
+      return answer;
+    }
+
+    it.each([undefined, 'none'])(
+      'leaves the mock working for %s',
+      async (v) => {
+        const answer = await ask(v);
+
+        await jest.advanceTimersByTimeAsync(500);
+
+        expect(answer.response).toMatchObject({ status: 'found' });
+      },
+    );
+
+    it.each([
+      ['server_error', 'transient', 'http', 503],
+      ['forbidden', 'blocked', 'auth', 403],
+      ['empty', 'bad_content', 'parse', 200],
+      ['expired_session', 'bad_content', 'auth', 200],
+    ])(
+      'breaks the mock with %s',
+      async (fault, errorClass, reason, httpStatus) => {
+        const answer = await ask(fault);
+
+        await jest.advanceTimersByTimeAsync(500);
+
+        expect(answer.response).toEqual({
+          status: 'failed',
+          errorClass,
+          reason,
+          httpStatus,
+        });
+      },
+    );
+
+    it('slows the mock down with slow', async () => {
+      const answer = await ask('slow');
+
+      await jest.advanceTimersByTimeAsync(29_999);
+      expect(answer.response).toBeUndefined();
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(answer.response).toMatchObject({ status: 'found' });
+    });
+
+    it('fails on startup for an unknown value', async () => {
+      await expect(load('mock', 'explode')).rejects.toThrow(/MOCK_FAULT/);
+    });
   });
 });
