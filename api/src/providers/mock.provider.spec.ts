@@ -1,7 +1,11 @@
+import { jest } from '@jest/globals';
 import { dedupeLicenses } from '../domain/dedupe.js';
 import { certificateStatus } from '../domain/status.js';
 import { MockProvider } from './mock.provider.js';
-import type { CompanyDataProvider } from './provider.interface.js';
+import type {
+  CompanyDataProvider,
+  ProviderResponse,
+} from './provider.interface.js';
 
 const NOW = new Date('2026-11-27T12:00:00Z');
 const mock = (now = NOW) => new MockProvider({ now: () => now, delayMs: 0 });
@@ -108,6 +112,93 @@ describe('MockProvider', () => {
       status: 'failed',
       errorClass: 'transient',
       reason: 'timeout',
+    });
+  });
+
+  describe('with a fault switched on', () => {
+    const CODES = ['12345678', '00000000', '99999999'];
+
+    it.each([
+      ['server_error', 'transient', 'http', 503],
+      ['forbidden', 'blocked', 'auth', 403],
+      ['empty', 'bad_content', 'parse', 200],
+      ['expired_session', 'bad_content', 'auth', 200],
+    ] as const)(
+      'fails every code with %s',
+      async (fault, errorClass, reason, httpStatus) => {
+        const provider = new MockProvider({ fault, delayMs: 0 });
+
+        for (const code of CODES) {
+          expect(await provider.fetch(code)).toEqual({
+            status: 'failed',
+            errorClass,
+            reason,
+            httpStatus,
+          });
+        }
+      },
+    );
+
+    describe('on a fake clock', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('fails no sooner than it would have answered', async () => {
+        let response: ProviderResponse | undefined;
+        void new MockProvider({ fault: 'server_error' })
+          .fetch('12345678')
+          .then((r) => {
+            response = r;
+          });
+
+        await jest.advanceTimersByTimeAsync(199);
+        expect(response).toBeUndefined();
+
+        await jest.advanceTimersByTimeAsync(301);
+        expect(response).toMatchObject({ status: 'failed' });
+      });
+
+      it.each([
+        ['12345678', 'found'],
+        ['00000000', 'not_found'],
+        ['99999999', 'failed'],
+      ])(
+        'answers %s as usual, but after 30 s, when slow',
+        async (code, status) => {
+          let response: ProviderResponse | undefined;
+          void new MockProvider({ fault: 'slow', delayMs: 0 })
+            .fetch(code)
+            .then((r) => {
+              response = r;
+            });
+
+          await jest.advanceTimersByTimeAsync(29_999);
+          expect(response).toBeUndefined();
+
+          await jest.advanceTimersByTimeAsync(1);
+          expect(response).toMatchObject({ status });
+        },
+      );
+
+      it('stops waiting when a slow call is aborted', async () => {
+        const controller = new AbortController();
+        const response = new MockProvider({ fault: 'slow' }).fetch('12345678', {
+          signal: controller.signal,
+        });
+
+        controller.abort();
+
+        await expect(response).resolves.toEqual({
+          status: 'failed',
+          errorClass: 'transient',
+          reason: 'timeout',
+        });
+        expect(jest.getTimerCount()).toBe(0);
+      });
     });
   });
 });

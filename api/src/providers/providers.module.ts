@@ -7,8 +7,16 @@ import {
   type CompanyDataProvider,
 } from './provider.interface.js';
 
-const AVAILABLE = new Map<string, () => CompanyDataProvider>([
-  ['mock', () => new MockProvider()],
+type ProviderFactory = (
+  config: ConfigService<Env, true>,
+) => CompanyDataProvider;
+
+const AVAILABLE = new Map<string, ProviderFactory>([
+  [
+    'mock',
+    (config) =>
+      new MockProvider({ fault: config.get('MOCK_FAULT', { infer: true }) }),
+  ],
 ]);
 
 function createProviders(
@@ -24,7 +32,7 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    return create();
+    return create(config);
   });
 }
 

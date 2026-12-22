@@ -10,6 +10,7 @@ describe('parseEnv', () => {
       DATABASE_URL: base.DATABASE_URL,
       LOG_LEVEL: 'info',
       PROVIDERS: ['mock'],
+      MOCK_FAULT: 'none',
     });
   });
 

@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { MOCK_FAULTS } from '../providers/mock.provider.js';
 
 const envSchema = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
@@ -26,6 +27,8 @@ const envSchema = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(z.string()).min(1, 'must name at least one provider')),
+  // Breaks the mock provider on purpose, to see how the service copes.
+  MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
 
 export type Env = Readonly<z.infer<typeof envSchema>>;
