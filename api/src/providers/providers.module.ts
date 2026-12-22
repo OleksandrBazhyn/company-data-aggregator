@@ -6,6 +6,7 @@ import {
   CachedProvider,
 } from '../resilience/cached-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
+import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
@@ -38,7 +39,7 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    return new CachedProvider(create(config), cache);
+    return new SingleFlightProvider(new CachedProvider(create(config), cache));
   });
 }
 
