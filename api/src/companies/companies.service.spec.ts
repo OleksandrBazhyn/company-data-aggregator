@@ -20,7 +20,11 @@ const found = (data: ProviderResult): ProviderResponse => ({
 });
 const notFound: ProviderResponse = { status: 'not_found', fetchedAt };
 const unknown: ProviderResponse = { status: 'unknown', fetchedAt };
-const failed: ProviderResponse = { status: 'failed', reason: 'network' };
+const failed: ProviderResponse = {
+  status: 'failed',
+  errorClass: 'transient',
+  reason: 'network',
+};
 
 const fake = (
   name: string,
@@ -29,6 +33,7 @@ const fake = (
   name,
   categories: ['name', 'licenses', 'certificates', 'vat'],
   ttl: { freshSec: 1, staleSec: 1 },
+  role: 'primary',
   fetch: () => Promise.resolve(response),
 });
 
@@ -89,10 +94,46 @@ describe('CompaniesService.lookup', () => {
         name: 'ok',
         sources: {
           a: { status: 'found' },
-          hanging: { status: 'failed', error: 'timeout' },
+          hanging: {
+            status: 'failed',
+            errorClass: 'transient',
+            error: 'timeout',
+          },
         },
       });
     });
+
+    it.each([
+      ['shorter', 100],
+      ['longer', 30_000],
+    ])(
+      'waits exactly as long as a provider with a %s timeout asks',
+      async (_, timeoutMs) => {
+        let signal: AbortSignal | undefined;
+        const slow: CompanyDataProvider = {
+          ...hanging,
+          timeoutMs,
+          fetch: (_code, options) => {
+            signal = options?.signal;
+            return new Promise<ProviderResponse>(() => undefined);
+          },
+        };
+        let result: unknown = 'still waiting';
+        void lookup(fake('a', found({})), slow).then((r) => {
+          result = r;
+        });
+
+        await jest.advanceTimersByTimeAsync(timeoutMs - 1);
+        expect(result).toBe('still waiting');
+        expect(signal?.aborted).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(result).toMatchObject({
+          sources: { hanging: { status: 'failed', error: 'timeout' } },
+        });
+        expect(signal?.aborted).toBe(true);
+      },
+    );
 
     it('leaves no timer behind when the source answers in time', async () => {
       await lookup(fake('a', found({})));
@@ -115,7 +156,7 @@ describe('CompaniesService.lookup', () => {
       expect(result.name).toBe(name);
       expect(result.sources).toEqual({
         a: { status: 'found' },
-        b: { status: 'failed', error: 'network' },
+        b: { status: 'failed', errorClass: 'transient', error: 'network' },
         c: { status: 'not_found' },
       });
     });
@@ -124,8 +165,33 @@ describe('CompaniesService.lookup', () => {
       const result = await lookup(fake('a', found({ name })), broken);
 
       expect(result.name).toBe(name);
-      expect(result.sources['broken']?.status).toBe('failed');
+      expect(result.sources['broken']).toEqual({
+        status: 'failed',
+        errorClass: 'bad_content',
+        error: 'parse',
+      });
     });
+
+    it.each(['transient', 'blocked', 'bad_content', 'our_fault'] as const)(
+      'reports the %s class of a failure, but not its HTTP status',
+      async (errorClass) => {
+        const result = await lookup(
+          fake('a', found({ name })),
+          fake('b', {
+            status: 'failed',
+            errorClass,
+            reason: 'http',
+            httpStatus: 418,
+          }),
+        );
+
+        expect(result.sources['b']).toEqual({
+          status: 'failed',
+          errorClass,
+          error: 'http',
+        });
+      },
+    );
 
     it('reports the categories a source could not answer', async () => {
       const result = await lookup(

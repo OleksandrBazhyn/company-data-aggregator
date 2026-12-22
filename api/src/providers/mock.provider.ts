@@ -24,6 +24,7 @@ export class MockProvider implements CompanyDataProvider {
     'vat',
   ];
   readonly ttl = { freshSec: 600, staleSec: 86400 };
+  readonly role = 'primary';
 
   private readonly now: () => Date;
   private readonly delayMs: number | undefined;
@@ -43,12 +44,16 @@ export class MockProvider implements CompanyDataProvider {
       await sleep(this.delayMs ?? 200 + (seed % 301), undefined, { signal });
     } catch (error) {
       // Simplification: any cancellation counts as a timeout.
-      if (signal?.aborted) return { status: 'failed', reason: 'timeout' };
+      if (signal?.aborted) {
+        return { status: 'failed', errorClass: 'transient', reason: 'timeout' };
+      }
       throw error;
     }
 
     // Reserved codes to demonstrate the two ways of having no data.
-    if (code === '99999999') return { status: 'failed', reason: 'network' };
+    if (code === '99999999') {
+      return { status: 'failed', errorClass: 'transient', reason: 'network' };
+    }
 
     const now = this.now();
     const fetchedAt = now.toISOString();
