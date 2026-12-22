@@ -1,17 +1,52 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { Certificate, License, VatInfo } from '../domain/types.js';
+import { httpFailure } from './http-failure.js';
 import type {
   CompanyDataProvider,
   DataCategory,
   FetchOptions,
+  ProviderFailure,
   ProviderResponse,
 } from './provider.interface.js';
+
+export const MOCK_FAULTS = [
+  'none',
+  'slow',
+  'server_error',
+  'forbidden',
+  'empty',
+  'expired_session',
+] as const;
+
+export type MockFault = (typeof MOCK_FAULTS)[number];
+
+const SLOW_DELAY_MS = 30_000;
+
+// What an adapter reports after checking the content of the answer (D-5).
+const FAILURES: Record<Exclude<MockFault, 'none' | 'slow'>, ProviderFailure> = {
+  server_error: httpFailure(503),
+  forbidden: httpFailure(403),
+  empty: {
+    status: 'failed',
+    errorClass: 'bad_content',
+    reason: 'parse',
+    httpStatus: 200,
+  },
+  // A source with a session answers 200 with its login page.
+  expired_session: {
+    status: 'failed',
+    errorClass: 'bad_content',
+    reason: 'auth',
+    httpStatus: 200,
+  },
+};
 
 export interface MockOptions {
   /** A clock, not a date: the provider lives as long as the application. */
   now?: () => Date;
   /** Fixed delay; by default 200–500 ms, so that the effect of the cache is visible. */
   delayMs?: number;
+  /** Breaks the source for every code, reserved ones included. */
+  fault?: MockFault;
 }
 
 /** Deterministic fictitious data: the same code always gives the same company. */
@@ -28,10 +63,16 @@ export class MockProvider implements CompanyDataProvider {
 
   private readonly now: () => Date;
   private readonly delayMs: number | undefined;
+  private readonly fault: MockFault;
 
-  constructor({ now = () => new Date(), delayMs }: MockOptions = {}) {
+  constructor({
+    now = () => new Date(),
+    delayMs,
+    fault = 'none',
+  }: MockOptions = {}) {
     this.now = now;
     this.delayMs = delayMs;
+    this.fault = fault;
   }
 
   async fetch(
@@ -40,14 +81,17 @@ export class MockProvider implements CompanyDataProvider {
   ): Promise<ProviderResponse> {
     const seed = hash(code);
 
-    try {
-      await sleep(this.delayMs ?? 200 + (seed % 301), undefined, { signal });
-    } catch (error) {
-      // Simplification: any cancellation counts as a timeout.
-      if (signal?.aborted) {
-        return { status: 'failed', errorClass: 'transient', reason: 'timeout' };
-      }
-      throw error;
+    const delayMs =
+      this.fault === 'slow'
+        ? SLOW_DELAY_MS
+        : (this.delayMs ?? 200 + (seed % 301));
+    // Simplification: any cancellation counts as a timeout.
+    if (!(await pause(delayMs, signal))) {
+      return { status: 'failed', errorClass: 'transient', reason: 'timeout' };
+    }
+
+    if (this.fault !== 'none' && this.fault !== 'slow') {
+      return FAILURES[this.fault];
     }
 
     // Reserved codes to demonstrate the two ways of having no data.
@@ -70,6 +114,28 @@ export class MockProvider implements CompanyDataProvider {
       },
     };
   }
+}
+
+/**
+ * Resolves to `false` if cancelled. Built on the global `setTimeout`, which fake
+ * timers control, unlike the one of `node:timers/promises`.
+ */
+function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    const cancel = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
 }
 
 function hash(value: string): number {
