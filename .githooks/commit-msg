@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Rejects AI attribution and forbidden words in commit messages.
+if grep -qiE '(^|\\n)[[:space:]]*co-authored-by:.*(claude|anthropic|openai|copilot|gpt)|generated with|claude-session:' "$1"; then
+  echo "commit-msg: remove AI attribution from the message." >&2
+  exit 1
+fi
+
+words="$(git rev-parse --show-toplevel)/.forbidden-words"
+if [[ -s "$words" ]] && grep -qiF -f "$words" "$1"; then
+  echo "commit-msg: the message contains a word from .forbidden-words." >&2
+  exit 1
+fi
