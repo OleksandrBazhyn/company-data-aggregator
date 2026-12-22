@@ -13,6 +13,9 @@ const envSchema = z.object({
       /^postgres(ql)?:\/\//,
       'must be a PostgreSQL connection string (postgresql://...)',
     ),
+  LOG_LEVEL: z
+    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+    .default('info'),
   // Comma-separated names of the enabled data providers.
   PROVIDERS: z
     .string()

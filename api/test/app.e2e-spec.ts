@@ -3,18 +3,45 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
+import {
+  LOG_DESTINATION,
+  setUpLogging,
+} from '../src/logging/logging.module.js';
 
 // Boots the whole application against a real database.
 describe('App (e2e)', () => {
   let app: INestApplication<App>;
+  let output = '';
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(LOG_DESTINATION)
+      .useValue({ write: (line: string) => (output += line) })
+      .compile();
 
     app = moduleFixture.createNestApplication();
+    setUpLogging(app);
     await app.init();
+  });
+
+  it('writes a masked JSON record with the id of the request', async () => {
+    const response = await request(app.getHttpServer()).get(
+      '/nowhere/1234567890',
+    );
+
+    expect(output).not.toContain('1234567890');
+    const records = output
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as object);
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        reqId: response.headers['x-request-id'],
+        msg: 'request completed',
+      }),
+    );
   });
 
   it('/health (GET)', () => {
