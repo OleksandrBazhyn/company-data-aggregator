@@ -4,10 +4,15 @@ import {
   type INestApplication,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { parseEnv } from '../config/env.js';
+import { MockProvider } from '../providers/mock.provider.js';
 import { CompaniesController } from './companies.controller.js';
+import { CompaniesModule } from './companies.module.js';
 import { type CompanyLookup, CompaniesService } from './companies.service.js';
 
 // Goes through HTTP: a direct method call would skip the route and the pipe.
@@ -55,7 +60,7 @@ describe('CompaniesController', () => {
       await get(code).expect(200);
 
       expect(lookup).toHaveBeenCalledTimes(1);
-      expect(lookup).toHaveBeenCalledWith(code);
+      expect(lookup).toHaveBeenCalledWith(code, { refresh: undefined });
     },
   );
 
@@ -68,6 +73,42 @@ describe('CompaniesController', () => {
     },
   );
 
+  it.each([true, false])(
+    'passes refresh=%s to the service',
+    async (refresh) => {
+      await get(`12345678?refresh=${refresh}`).expect(200);
+
+      expect(lookup).toHaveBeenCalledWith('12345678', { refresh });
+    },
+  );
+
+  it.each(['1', 'yes', 'TRUE', '', 'true&refresh=false'])(
+    'answers 400 for refresh=%s and does not call the service',
+    async (value) => {
+      await get(`12345678?refresh=${value}`).expect(400);
+
+      expect(lookup).not.toHaveBeenCalled();
+    },
+  );
+
+  it('documents refresh as an optional boolean', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().build(),
+    );
+
+    expect(
+      document.paths['/companies/{edrpou}']?.get?.parameters,
+    ).toContainEqual(
+      expect.objectContaining({
+        name: 'refresh',
+        in: 'query',
+        required: false,
+        schema: { type: 'boolean' },
+      }),
+    );
+  });
+
   it.each([
     [404, new NotFoundException()],
     [502, new BadGatewayException()],
@@ -75,5 +116,54 @@ describe('CompaniesController', () => {
     lookup.mockRejectedValue(error);
 
     await get('12345678').expect(status);
+  });
+});
+
+describe('GET /companies/:edrpou with the cache', () => {
+  let app: INestApplication<App>;
+  let source: jest.Spied<MockProvider['fetch']>;
+
+  beforeEach(async () => {
+    source = jest.spyOn(MockProvider.prototype, 'fetch').mockResolvedValue({
+      status: 'found',
+      fetchedAt: '2026-01-01T00:00:00.000Z',
+      data: { name: 'Демо-компанія' },
+    });
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          ignoreEnvFile: true,
+          ignoreEnvVars: true,
+          validate: () =>
+            parseEnv({
+              DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+              PROVIDERS: 'mock',
+            }),
+        }),
+        CompaniesModule,
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterEach(async () => {
+    source.mockRestore();
+    await app.close();
+  });
+
+  it('asks the source again only for refresh=true', async () => {
+    const get = (query = '') =>
+      request(app.getHttpServer()).get(`/companies/12345678${query}`);
+
+    await get().expect(200);
+    await get().expect(200);
+    await get('?refresh=false').expect(200);
+    expect(source).toHaveBeenCalledTimes(1);
+
+    await get('?refresh=true').expect(200);
+    expect(source).toHaveBeenCalledTimes(2);
   });
 });

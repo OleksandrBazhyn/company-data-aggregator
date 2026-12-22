@@ -63,6 +63,8 @@ export type ProviderResponse =
 export interface FetchOptions {
   /** Carries the deadline and cancellation of one call. */
   signal?: AbortSignal;
+  /** Ask the source even if a fresh answer is cached. */
+  refresh?: boolean;
 }
 
 export interface CompanyDataProvider {

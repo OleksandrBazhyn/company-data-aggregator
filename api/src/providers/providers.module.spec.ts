@@ -2,6 +2,7 @@ import { jest } from '@jest/globals';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
+import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -55,6 +56,37 @@ describe('ProvidersModule', () => {
 
   it('fails on startup for an unknown provider', async () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
+  });
+
+  describe('cache', () => {
+    const response: ProviderResponse = {
+      status: 'not_found',
+      fetchedAt: '2026-01-01T00:00:00.000Z',
+    };
+    let source: jest.Spied<MockProvider['fetch']>;
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+      source = jest
+        .spyOn(MockProvider.prototype, 'fetch')
+        .mockResolvedValue(response);
+    });
+    afterEach(() => {
+      source.mockRestore();
+      jest.useRealTimers();
+    });
+
+    it('asks a source again only when its answer is no longer fresh', async () => {
+      const [mock] = await load('mock');
+
+      await mock!.fetch('12345678');
+      await mock!.fetch('12345678');
+      expect(source).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(mock!.ttl.freshSec * 1000);
+      await mock!.fetch('12345678');
+      expect(source).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('MOCK_FAULT', () => {
