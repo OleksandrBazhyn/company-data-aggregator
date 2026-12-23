@@ -66,11 +66,12 @@ describe('PrismaService', () => {
     await service.$disconnect();
   });
 
-  it('disconnects on destroy', async () => {
+  // Writes are still made while the server closes, which is after the destroy.
+  it('disconnects on shutdown, once the server is closed', async () => {
     const service = createService();
     const disconnect = jest.spyOn(service, '$disconnect').mockResolvedValue();
 
-    await service.onModuleDestroy();
+    await service.onApplicationShutdown();
 
     expect(disconnect).toHaveBeenCalledTimes(1);
   });

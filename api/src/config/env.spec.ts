@@ -13,6 +13,9 @@ describe('parseEnv', () => {
       MOCK_FAULT: 'none',
       BREAKER_FAILURES: 5,
       BREAKER_PAUSE_SEC: 60,
+      RECOVERY_SUCCESSES: 3,
+      RECOVERY_QUIET_SEC: 300,
+      DEGRADED_PARTIALS: 3,
       REQUEST_DEADLINE_MS: 10_000,
     });
   });
@@ -67,18 +70,21 @@ describe('parseEnv', () => {
     );
   });
 
-  describe.each(['BREAKER_FAILURES', 'BREAKER_PAUSE_SEC'] as const)(
-    '%s',
-    (name) => {
-      it('is read as a number', () => {
-        expect(parseEnv({ ...base, [name]: '3' })[name]).toBe(3);
-      });
+  describe.each([
+    'BREAKER_FAILURES',
+    'BREAKER_PAUSE_SEC',
+    'RECOVERY_SUCCESSES',
+    'RECOVERY_QUIET_SEC',
+    'DEGRADED_PARTIALS',
+  ] as const)('%s', (name) => {
+    it('is read as a number', () => {
+      expect(parseEnv({ ...base, [name]: '3' })[name]).toBe(3);
+    });
 
-      it.each(['', 'abc', '0', '-1', '1.5'])('rejects %p', (value) => {
-        expect(() => parseEnv({ ...base, [name]: value })).toThrow(name);
-      });
-    },
-  );
+    it.each(['', 'abc', '0', '-1', '1.5'])('rejects %p', (value) => {
+      expect(() => parseEnv({ ...base, [name]: value })).toThrow(name);
+    });
+  });
 
   describe('REQUEST_DEADLINE_MS', () => {
     it('is read as a number', () => {

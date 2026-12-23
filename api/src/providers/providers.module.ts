@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AlertsModule } from '../alerts/alerts.module.js';
+import { SourceStateService } from '../alerts/source-state.service.js';
 import type { Env } from '../config/env.js';
 import { MetricsModule } from '../metrics/metrics.module.js';
 import { MetricsService } from '../metrics/metrics.service.js';
@@ -38,6 +40,7 @@ function createProviders(
   config: ConfigService<Env, true>,
   prisma: PrismaService,
   metrics: MetricsService,
+  states: SourceStateService,
 ): CompanyDataProvider[] {
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
@@ -56,12 +59,20 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
+    states.register(name);
     const guarded = new BreakerProvider(create(config), {
       ...breaker,
-      onCall: (response, durationMs) =>
-        metrics.sourceCall(name, response, durationMs),
+      onCall: (response, durationMs, current) => {
+        metrics.sourceCall(name, response, durationMs);
+        states.onCall(name, response, current);
+      },
+      onOpen: (failure) => states.onOpen(name, failure),
     });
-    metrics.registerSource(name, () => guarded.state);
+    metrics.registerSource(
+      name,
+      () => guarded.state,
+      () => states.state(name),
+    );
     const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
@@ -74,11 +85,16 @@ function createProviders(
 }
 
 @Module({
-  imports: [MetricsModule],
+  imports: [MetricsModule, AlertsModule],
   providers: [
     {
       provide: COMPANY_PROVIDERS,
-      inject: [ConfigService, PrismaService, MetricsService],
+      inject: [
+        ConfigService,
+        PrismaService,
+        MetricsService,
+        SourceStateService,
+      ],
       useFactory: createProviders,
     },
   ],

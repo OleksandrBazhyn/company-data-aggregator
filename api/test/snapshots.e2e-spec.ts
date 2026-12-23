@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { SourceStateService } from '../src/alerts/source-state.service.js';
 import { AppModule } from '../src/app.module.js';
 import { parseEnv } from '../src/config/env.js';
 import { LOG_DESTINATION } from '../src/logging/logging.module.js';
@@ -14,6 +15,7 @@ import {
   MockProvider,
   type MockFault,
 } from '../src/providers/mock.provider.js';
+import { memorySourceState } from './memory-source-state.js';
 
 const CODE = '13572468';
 const row = { provider_code: { provider: 'mock', code: CODE } };
@@ -29,6 +31,8 @@ describe('Snapshots after a restart (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ConfigService)
       .useValue({ get: (key: keyof typeof env) => env[key] })
+      .overrideProvider(SourceStateService)
+      .useFactory(memorySourceState)
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: () => undefined })
       .compile();

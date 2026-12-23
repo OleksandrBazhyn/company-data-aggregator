@@ -167,3 +167,35 @@ model ProviderSnapshot {
 
   @@id([provider, code])
 }
+
+enum SourceState {
+  HEALTHY
+  DEGRADED
+  DOWN
+  AUTH_FAILED
+}
+
+// Where a source stands now; no row means it has never been seen to answer or fail.
+model SourceStatus {
+  source        String      @id
+  state         SourceState
+  lastSuccessAt DateTime?
+  lastFailureAt DateTime?
+}
+
+// The history of failures: every change of the state of a source.
+model SourceTransition {
+  id            String      @id @default(uuid())
+  source        String
+  from          SourceState
+  to            SourceState
+  // How the call behind the change failed (D-22); null for a recovery.
+  errorClass    String?
+  reason        String?
+  // Answers in a row that were failed or incomplete.
+  failures      Int
+  at            DateTime
+  lastSuccessAt DateTime?
+
+  @@index([source, at])
+}

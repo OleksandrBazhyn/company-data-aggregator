@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals';
+import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
@@ -22,6 +23,14 @@ const providerSnapshot = {
   upsert: () => Promise.resolve(),
   deleteMany: () => Promise.resolve(),
 };
+const sourceStatus = {
+  findMany: () => Promise.resolve([]),
+  upsert: jest.fn(() => Promise.resolve()),
+};
+const sourceTransition = {
+  create: jest.fn((_args: { data: object }) => Promise.resolve()),
+};
+const $transaction = (queries: Promise<unknown>[]) => Promise.all(queries);
 
 // Goes through the real ConfigModule, so the parsed array is what gets injected.
 async function load(
@@ -49,7 +58,12 @@ async function load(
     ],
   })
     .overrideProvider(PrismaService)
-    .useValue({ providerSnapshot })
+    .useValue({
+      providerSnapshot,
+      sourceStatus,
+      sourceTransition,
+      $transaction,
+    })
     .compile();
 
   return moduleRef.get(COMPANY_PROVIDERS);
@@ -158,6 +172,29 @@ describe('ProvidersModule', () => {
         expect(source).toHaveBeenCalledTimes(failures + 1);
       },
     );
+
+    it('records a source as down when its breaker opens', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockReturnValue();
+      source.mockResolvedValue(httpFailure(503));
+      const [mock] = await load('mock', undefined, { BREAKER_FAILURES: '1' });
+      sourceTransition.create.mockClear();
+
+      await mock!.fetch('12345678');
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(sourceTransition.create.mock.calls).toEqual([
+        [
+          {
+            data: expect.objectContaining({
+              source: 'mock',
+              from: 'HEALTHY',
+              to: 'DOWN',
+              errorClass: 'transient',
+            }) as object,
+          },
+        ],
+      ]);
+    });
 
     it('opens after three lookups in a row of the unreachable demo code', async () => {
       source.mockRestore();

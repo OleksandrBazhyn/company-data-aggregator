@@ -78,6 +78,12 @@ describe('GET /metrics', () => {
           findUnique: () => Promise.resolve(null),
           upsert: () => Promise.resolve(),
         },
+        sourceStatus: {
+          findMany: () => Promise.resolve([]),
+          upsert: () => Promise.resolve(),
+        },
+        sourceTransition: { create: () => Promise.resolve() },
+        $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
       })
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: (line: string) => (output += line) })
@@ -175,6 +181,19 @@ describe('GET /metrics', () => {
 
     await get(`/companies/${CODE}`).expect(502);
     expect(await calls()).toBe(2);
+  });
+
+  it('shows the state of each source', async () => {
+    const state = (name: string) =>
+      value('source_state', { source: 'mock', state: name });
+    expect(await state('healthy')).toBe(1);
+    expect(await state('auth_failed')).toBe(0);
+
+    source.mockResolvedValue(httpFailure(403));
+    await get(`/companies/${CODE}`).expect(502);
+
+    expect(await state('healthy')).toBe(0);
+    expect(await state('auth_failed')).toBe(1);
   });
 
   it('counts requests by the route template, never by the code', async () => {

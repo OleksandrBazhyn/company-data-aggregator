@@ -1,4 +1,9 @@
 import * as z from 'zod';
+import {
+  DEFAULT_DEGRADED_PARTIALS,
+  DEFAULT_RECOVERY_QUIET_SEC,
+  DEFAULT_RECOVERY_SUCCESSES,
+} from '../alerts/source-state.js';
 import { MOCK_FAULTS } from '../providers/mock.provider.js';
 import {
   DEFAULT_BREAKER_FAILURES,
@@ -43,6 +48,23 @@ const envSchema = z.object({
     .int()
     .min(1)
     .default(DEFAULT_BREAKER_PAUSE_SEC),
+  // A source is healthy again after successes in a row and a quiet time since its
+  // last failure; incomplete answers in a row make it degraded (D-13).
+  RECOVERY_SUCCESSES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_RECOVERY_SUCCESSES),
+  RECOVERY_QUIET_SEC: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_RECOVERY_QUIET_SEC),
+  DEGRADED_PARTIALS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_DEGRADED_PARTIALS),
   // The longest a request waits for the sources (D-12).
   REQUEST_DEADLINE_MS: z.coerce
     .number()

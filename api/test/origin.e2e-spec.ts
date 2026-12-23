@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { SourceStateService } from '../src/alerts/source-state.service.js';
 import { AppModule } from '../src/app.module.js';
 import { type Env, parseEnv } from '../src/config/env.js';
 import {
@@ -14,6 +15,7 @@ import {
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { PrismaSnapshotStore } from '../src/resilience/prisma-snapshot-store.js';
 import { MockProvider } from '../src/providers/mock.provider.js';
+import { memorySourceState } from './memory-source-state.js';
 
 // Not shared with the other suites: they run in parallel on one database.
 const CODE = '24681357';
@@ -30,6 +32,8 @@ describe('Origin and deadline (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ConfigService)
       .useValue({ get: (key: keyof typeof env) => env[key] })
+      .overrideProvider(SourceStateService)
+      .useFactory(memorySourceState)
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: (line: string) => (output += line) })
       .compile();
