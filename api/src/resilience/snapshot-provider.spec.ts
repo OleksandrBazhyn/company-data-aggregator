@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 import { CompaniesService } from '../companies/companies.service.js';
+import { MetricsService } from '../metrics/metrics.service.js';
 import { httpFailure } from '../providers/http-failure.js';
 import {
   type CompanyDataProvider,
@@ -499,7 +500,7 @@ describe('SnapshotProvider', () => {
       });
       fetch.mockImplementation(hang);
       let result: unknown;
-      void new CompaniesService([provider])
+      void new CompaniesService([provider], new MetricsService())
         .lookup(CODE)
         .then((r) => (result = r));
 

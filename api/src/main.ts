@@ -7,6 +7,7 @@ import {
   createFallbackLogger,
   setUpLogging,
 } from './logging/logging.module.js';
+import { setUpMetrics } from './metrics/metrics.module.js';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 async function bootstrap() {
@@ -18,6 +19,7 @@ async function bootstrap() {
     abortOnError: false,
   });
   setUpLogging(app);
+  setUpMetrics(app);
   const config = app.get<ConfigService<Env, true>>(ConfigService);
   app.enableShutdownHooks();
 

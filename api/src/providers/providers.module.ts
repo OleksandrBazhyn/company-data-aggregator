@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
+import { MetricsModule } from '../metrics/metrics.module.js';
+import { MetricsService } from '../metrics/metrics.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BreakerProvider } from '../resilience/breaker-provider.js';
 import {
@@ -35,6 +37,7 @@ const AVAILABLE = new Map<string, ProviderFactory>([
 function createProviders(
   config: ConfigService<Env, true>,
   prisma: PrismaService,
+  metrics: MetricsService,
 ): CompanyDataProvider[] {
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
@@ -53,7 +56,12 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    const guarded = new BreakerProvider(create(config), breaker);
+    const guarded = new BreakerProvider(create(config), {
+      ...breaker,
+      onCall: (response, durationMs) =>
+        metrics.sourceCall(name, response, durationMs),
+    });
+    metrics.registerSource(name, () => guarded.state);
     const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
@@ -66,10 +74,11 @@ function createProviders(
 }
 
 @Module({
+  imports: [MetricsModule],
   providers: [
     {
       provide: COMPANY_PROVIDERS,
-      inject: [ConfigService, PrismaService],
+      inject: [ConfigService, PrismaService, MetricsService],
       useFactory: createProviders,
     },
   ],

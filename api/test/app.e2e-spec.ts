@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -7,6 +8,7 @@ import {
   LOG_DESTINATION,
   setUpLogging,
 } from '../src/logging/logging.module.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 
 // Boots the whole application against a real database.
 describe('App (e2e)', () => {
@@ -56,7 +58,25 @@ describe('App (e2e)', () => {
       });
   });
 
+  it('/health/ready turns red at the first check without the database', async () => {
+    let time = 0;
+    jest.spyOn(performance, 'now').mockImplementation(() => time);
+    const ready = () => request(app.getHttpServer()).get('/health/ready');
+    await ready().expect(200);
+
+    jest
+      .spyOn(app.get(PrismaService), '$queryRaw')
+      .mockRejectedValue(new Error('connect ECONNREFUSED'));
+    // The last result stands for 30 s (D-19).
+    await ready().expect(200);
+    time = 30_000;
+
+    await ready().expect(503);
+    await request(app.getHttpServer()).get('/health/live').expect(200);
+  });
+
   afterEach(async () => {
+    jest.restoreAllMocks();
     await app.close();
   });
 });
