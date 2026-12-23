@@ -30,6 +30,7 @@ const sourceStatus = {
 const sourceTransition = {
   create: jest.fn((_args: { data: object }) => Promise.resolve()),
 };
+const outboxEvent = { create: () => Promise.resolve() };
 const $transaction = (queries: Promise<unknown>[]) => Promise.all(queries);
 
 // Goes through the real ConfigModule, so the parsed array is what gets injected.
@@ -62,6 +63,7 @@ async function load(
       providerSnapshot,
       sourceStatus,
       sourceTransition,
+      outboxEvent,
       $transaction,
     })
     .compile();

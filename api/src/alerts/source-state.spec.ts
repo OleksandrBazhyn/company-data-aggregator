@@ -91,6 +91,7 @@ describe('source state', () => {
         failures: 5,
         at,
         lastSuccessAt: at,
+        unhealthySince: at,
       },
     ]);
   });
@@ -252,6 +253,25 @@ describe('source state', () => {
       'healthy>degraded',
       'degraded>healthy',
     ]);
+  });
+
+  it('keeps the moment the source stopped being healthy until it recovers', () => {
+    const { health, transitions } = run([
+      garbled,
+      { wait: 1000 },
+      forbidden,
+      quiet,
+      found,
+      found,
+      found,
+    ]);
+
+    expect(transitions.map(({ unhealthySince }) => unhealthySince)).toEqual([
+      at,
+      at,
+      at,
+    ]);
+    expect(health.unhealthySince).toBeNull();
   });
 
   it('does not count a success that may not prove anything', () => {

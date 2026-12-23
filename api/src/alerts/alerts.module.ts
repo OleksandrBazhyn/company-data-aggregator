@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PrismaSourceStateStore } from './prisma-source-state-store.js';
+import { ServiceStart } from './service-start.js';
 import { SourceStateService } from './source-state.service.js';
 
 @Module({
@@ -17,6 +18,11 @@ import { SourceStateService } from './source-state.service.js';
             config.get('RECOVERY_QUIET_SEC', { infer: true }) * 1000,
           degradedPartials: config.get('DEGRADED_PARTIALS', { infer: true }),
         }),
+    },
+    {
+      provide: ServiceStart,
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => new ServiceStart(prisma),
     },
   ],
   exports: [SourceStateService],

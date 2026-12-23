@@ -10,42 +10,82 @@ const current = {
   state: 'down',
   lastSuccessAt: null,
   lastFailureAt: null,
+  unhealthySince: null,
 } as const;
 
 function setup() {
   const upsert = jest.fn(() => Promise.resolve('upsert'));
-  const create = jest.fn(() => Promise.resolve('create'));
+  const create = jest.fn((_args: { data: object }) =>
+    Promise.resolve('create'),
+  );
+  const find = jest.fn(() => Promise.resolve<object | null>(null));
+  const event = jest.fn((_args: { data: object }) => Promise.resolve('event'));
   const $transaction = jest.fn((queries: unknown[], _options: object) =>
     Promise.resolve(queries),
   );
   const store = new PrismaSourceStateStore({
     sourceStatus: { upsert },
-    sourceTransition: { create },
+    sourceTransition: { create, findUnique: find },
+    outboxEvent: { create: event },
     $transaction,
   } as unknown as PrismaService);
-  return { store, upsert, create, $transaction };
+  return { store, upsert, create, event, find, $transaction };
 }
 
-describe('PrismaSourceStateStore', () => {
-  it('writes a transition and the state in one transaction, waiting for a waking database', async () => {
-    const { store, $transaction } = setup();
+const transition = {
+  id: 'event-1',
+  from: 'healthy',
+  to: 'down',
+  errorClass: 'transient',
+  reason: 'http',
+  failures: 5,
+  at: new Date(),
+  lastSuccessAt: null,
+  unhealthySince: new Date(),
+} as const;
 
-    await store.save(current, {
-      from: 'healthy',
-      to: 'down',
-      errorClass: 'transient',
-      reason: 'http',
-      failures: 5,
-      at: new Date(),
-      lastSuccessAt: null,
-    });
+describe('PrismaSourceStateStore', () => {
+  it('writes the state, the transition and its event in one transaction, waiting for a waking database', async () => {
+    const { store, create, event, $transaction } = setup();
+
+    await store.save(current, transition);
 
     expect($transaction.mock.calls).toEqual([
       [
-        [expect.any(Promise), expect.any(Promise)],
+        [expect.any(Promise), expect.any(Promise), expect.any(Promise)],
         { maxWait: QUERY_TIMEOUT_MS },
       ],
     ]);
+    expect(event.mock.calls[0]![0].data).toMatchObject({
+      id: 'event-1',
+      type: 'source.down',
+      source: 'demo',
+    });
+    expect(create.mock.calls[0]).toHaveProperty('0.data.id', 'event-1');
+    // Not a column of the history.
+    expect(create.mock.calls[0]).not.toHaveProperty('0.data.unhealthySince');
+  });
+
+  const duplicate = Object.assign(new Error(), { code: 'P2002' });
+
+  it('takes a change that is already stored as written', async () => {
+    const { store, find, $transaction } = setup();
+    $transaction.mockRejectedValue(duplicate);
+    find.mockResolvedValue({ id: 'event-1' });
+
+    await store.save(current, transition);
+
+    expect(find).toHaveBeenCalledWith({ where: { id: 'event-1' } });
+  });
+
+  it.each([
+    ['another row in the way', duplicate],
+    ['another error', new Error('asleep')],
+  ])('fails on %s', async (_, failure) => {
+    const { store, $transaction } = setup();
+    $transaction.mockRejectedValue(failure);
+
+    await expect(store.save(current, transition)).rejects.toBe(failure);
   });
 
   it('does not erase a stored time which it does not know', async () => {
@@ -59,18 +99,32 @@ describe('PrismaSourceStateStore', () => {
           state: 'DOWN',
           lastSuccessAt: undefined,
           lastFailureAt: undefined,
+          unhealthySince: undefined,
         },
       }),
     );
   });
 
-  it('writes the state alone without a transaction', async () => {
-    const { store, upsert, create, $transaction } = setup();
+  it('forgets the start of the trouble of a healthy source', async () => {
+    const { store, upsert } = setup();
+
+    await store.save({ ...current, state: 'healthy' });
+
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ unhealthySince: null }) as object,
+      }),
+    );
+  });
+
+  it('writes the state alone without a transaction or an event', async () => {
+    const { store, upsert, create, event, $transaction } = setup();
 
     await store.save(current);
 
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(create).not.toHaveBeenCalled();
+    expect(event).not.toHaveBeenCalled();
     expect($transaction).not.toHaveBeenCalled();
   });
 });

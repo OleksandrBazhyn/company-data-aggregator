@@ -181,6 +181,8 @@ model SourceStatus {
   state         SourceState
   lastSuccessAt DateTime?
   lastFailureAt DateTime?
+  // Since when the source is not healthy; the recovery reports the downtime.
+  unhealthySince DateTime?
 }
 
 // The history of failures: every change of the state of a source.
@@ -198,4 +200,27 @@ model SourceTransition {
   lastSuccessAt DateTime?
 
   @@index([source, at])
+}
+
+// Alerts waiting for delivery, written together with the change they announce.
+model OutboxEvent {
+  // Sent as X-Event-Id: the same in every attempt.
+  id         String   @id @default(uuid())
+  type       String
+  severity   String
+  // Null for an event about the service itself.
+  source     String?
+  occurredAt DateTime
+  message    String
+  details    Json
+
+  attempts      Int       @default(0)
+  // Null once the event is delivered or dropped.
+  nextAttemptAt DateTime? @default(now())
+  // A sender holds the event until then, so that another one leaves it alone.
+  claimedUntil  DateTime?
+  deliveredAt   DateTime?
+  droppedAt     DateTime?
+
+  @@index([nextAttemptAt])
 }
