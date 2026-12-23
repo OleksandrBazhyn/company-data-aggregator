@@ -4,6 +4,8 @@ import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RETRY_BASE_DELAY_MS } from '../resilience/retry-provider.js';
+import { httpFailure } from './http-failure.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
@@ -108,6 +110,21 @@ describe('ProvidersModule', () => {
 
       expect(source).toHaveBeenCalledTimes(1);
     });
+
+    it('retries once for all parallel requests together', async () => {
+      const down = httpFailure(503);
+      source.mockResolvedValue(down);
+      const [mock] = await load('mock');
+
+      const answers = Promise.all([
+        mock!.fetch('12345678'),
+        mock!.fetch('12345678'),
+      ]);
+      await jest.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+
+      await expect(answers).resolves.toEqual([down, down]);
+      expect(source).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('MOCK_FAULT', () => {
@@ -147,7 +164,8 @@ describe('ProvidersModule', () => {
       async (fault, errorClass, reason, httpStatus) => {
         const answer = await ask(fault);
 
-        await jest.advanceTimersByTimeAsync(500);
+        // Two slowest answers of the mock and the longest pause between them.
+        await jest.advanceTimersByTimeAsync(2 * 500 + RETRY_BASE_DELAY_MS);
 
         expect(answer.response).toEqual({
           status: 'failed',
@@ -161,11 +179,11 @@ describe('ProvidersModule', () => {
     it('slows the mock down with slow', async () => {
       const answer = await ask('slow');
 
-      // Slower than the deadline of the shared call, which therefore gives up.
-      await jest.advanceTimersByTimeAsync(4999);
+      // Slower than the timeout of an attempt, so both attempts give up.
+      await jest.advanceTimersByTimeAsync(9999);
       expect(answer.response).toBeUndefined();
 
-      await jest.advanceTimersByTimeAsync(1);
+      await jest.advanceTimersByTimeAsync(1 + RETRY_BASE_DELAY_MS);
       expect(answer.response).toMatchObject({ reason: 'timeout' });
     });
 

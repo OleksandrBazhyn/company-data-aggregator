@@ -8,6 +8,7 @@ import {
 } from '../resilience/cached-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
 import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
+import { RetryProvider } from '../resilience/retry-provider.js';
 import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
 import { SnapshotProvider } from '../resilience/snapshot-provider.js';
 import { MockProvider } from './mock.provider.js';
@@ -44,7 +45,8 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    const source = new SnapshotProvider(create(config), snapshots);
+    const retried = new RetryProvider(create(config));
+    const source = new SnapshotProvider(retried, snapshots);
     return new SingleFlightProvider(new CachedProvider(source, cache));
   });
 }

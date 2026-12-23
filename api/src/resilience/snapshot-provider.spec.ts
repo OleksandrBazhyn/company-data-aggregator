@@ -10,6 +10,7 @@ import {
 } from '../providers/provider.interface.js';
 import { type CacheEntry, CachedProvider } from './cached-provider.js';
 import { MemoryStore } from './memory-store.js';
+import { RETRY_BASE_DELAY_MS, RetryProvider } from './retry-provider.js';
 import { SingleFlightProvider } from './single-flight-provider.js';
 import {
   MAX_FORGOTTEN,
@@ -197,34 +198,6 @@ describe('SnapshotProvider', () => {
     fetch.mockResolvedValue(down);
 
     await expect(provider.fetch(CODE)).resolves.toEqual(down);
-  });
-
-  it.each([
-    ['the default timeout', undefined, DEFAULT_PROVIDER_TIMEOUT_MS],
-    ['the timeout of the source', 30_000, 30_000],
-  ])('gives up on a hung source after %s', async (_, timeoutMs, expected) => {
-    const { provider, fetch } = await withSnapshot(down, { timeoutMs });
-    let signal: AbortSignal | undefined;
-    fetch.mockImplementation((_code, options) => {
-      signal = options?.signal;
-      return hang();
-    });
-    let response: ProviderResponse | undefined;
-    void provider.fetch(CODE).then((r) => (response = r));
-
-    await jest.advanceTimersByTimeAsync(expected - 1);
-    expect(response).toBeUndefined();
-
-    await jest.advanceTimersByTimeAsync(1);
-    expect(response).toEqual(
-      stale('saved', {
-        status: 'failed',
-        errorClass: 'transient',
-        reason: 'timeout',
-      }),
-    );
-    expect(signal?.aborted).toBe(true);
-    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('passes the cancellation of the caller to the source', async () => {
@@ -497,12 +470,21 @@ describe('SnapshotProvider', () => {
 
   describe('in the stack of the application', () => {
     function stack() {
-      const context = setup();
+      const { source, store, fetch } = setup();
+      // The longest pause between the attempts.
+      const retried = new RetryProvider(source, () => 1);
       const provider = new SingleFlightProvider(
-        new CachedProvider(context.provider, new MemoryStore<CacheEntry>()),
+        new CachedProvider(
+          new SnapshotProvider(retried, store),
+          new MemoryStore<CacheEntry>(),
+        ),
       );
-      return { ...context, provider };
+      return { store, fetch, provider };
     }
+
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    });
 
     it('gets the snapshot of a hung source past the outer deadlines', async () => {
       const { provider, fetch, store } = stack();
@@ -522,9 +504,12 @@ describe('SnapshotProvider', () => {
         .then((r) => (result = r));
 
       await jest.advanceTimersByTimeAsync(
-        DEFAULT_PROVIDER_TIMEOUT_MS + SNAPSHOT_READ_TIMEOUT_MS,
+        2 * DEFAULT_PROVIDER_TIMEOUT_MS +
+          RETRY_BASE_DELAY_MS +
+          SNAPSHOT_READ_TIMEOUT_MS,
       );
 
+      expect(fetch).toHaveBeenCalledTimes(2);
       expect(result).toMatchObject({
         name: 'saved',
         sources: {
@@ -539,14 +524,31 @@ describe('SnapshotProvider', () => {
       });
     });
 
-    it('asks the source again after a stale answer', async () => {
+    it('answers live when the retry succeeds, not from the snapshot', async () => {
       const { provider, fetch, store } = stack();
       store.rows.set(`demo:${CODE}`, { data: { name: 'saved' }, fetchedAt });
       fetch.mockResolvedValueOnce(down).mockResolvedValue(found('live'));
 
-      await expect(provider.fetch(CODE)).resolves.toEqual(stale('saved'));
+      const response = provider.fetch(CODE);
+      await jest.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+
+      await expect(response).resolves.toEqual(found('live'));
+      expect(store.load).not.toHaveBeenCalled();
+    });
+
+    it('asks the source again after a stale answer', async () => {
+      const { provider, fetch, store } = stack();
+      store.rows.set(`demo:${CODE}`, { data: { name: 'saved' }, fetchedAt });
+      fetch
+        .mockResolvedValueOnce(down)
+        .mockResolvedValueOnce(down)
+        .mockResolvedValue(found('live'));
+
+      const first = provider.fetch(CODE);
+      await jest.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+      await expect(first).resolves.toEqual(stale('saved'));
       await expect(provider.fetch(CODE)).resolves.toEqual(found('live'));
-      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(3);
     });
   });
 });
