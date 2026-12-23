@@ -7,11 +7,11 @@ import {
   type ProviderResponse,
   type ProviderRole,
 } from '../providers/provider.interface.js';
-import type { LimitedFetchOptions } from './limit-provider.js';
+import type { GuardedProvider, LimitedFetchOptions } from './limit-provider.js';
 
 interface Attempt {
   response: ProviderResponse;
-  /** `false` if the limit of the source kept the call away from it. */
+  /** `false` if the limit or the breaker kept the call away from the source. */
   sent: boolean;
 }
 
@@ -22,7 +22,8 @@ export const RETRY_BASE_DELAY_MS = 200;
  * Gives every attempt the timeout of the source and asks once more after a
  * `transient` failure (D-10, D-12). It wraps the source itself, so that the
  * layers above see one call with its final outcome. A rejection is not retried,
- * and neither is a call that never reached the source.
+ * and neither is a call that never reached the source or one an open breaker
+ * would refuse.
  */
 export class RetryProvider implements CompanyDataProvider {
   readonly name: string;
@@ -35,7 +36,7 @@ export class RetryProvider implements CompanyDataProvider {
   private readonly logger = new Logger(RetryProvider.name);
 
   constructor(
-    private readonly provider: CompanyDataProvider,
+    private readonly provider: GuardedProvider,
     private readonly random: () => number = Math.random,
   ) {
     this.name = provider.name;
@@ -55,18 +56,20 @@ export class RetryProvider implements CompanyDataProvider {
     if (
       !sent ||
       first.status !== 'failed' ||
-      first.errorClass !== 'transient'
+      first.errorClass !== 'transient' ||
+      this.provider.refusal?.()
     ) {
       return first;
     }
     // Full jitter: callers that failed together do not come back together.
     await pause(this.random() * RETRY_BASE_DELAY_MS, signal);
-    if (signal?.aborted) return first;
+    // The breaker may have opened during the pause.
+    if (signal?.aborted || this.provider.refusal?.()) return first;
     this.logger.warn(
       `Retrying "${this.name}" after a transient failure (${first.reason}), attempt 2 of 2`,
     );
     const second = await this.attempt(code, options);
-    // What the source did say is worth more than a refusal by the queue.
+    // What the source did say is worth more than a refusal to ask it again.
     return second.sent ? second.response : first;
   }
 

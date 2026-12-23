@@ -11,6 +11,8 @@ describe('parseEnv', () => {
       LOG_LEVEL: 'info',
       PROVIDERS: ['mock'],
       MOCK_FAULT: 'none',
+      BREAKER_FAILURES: 5,
+      BREAKER_PAUSE_SEC: 60,
     });
   });
 
@@ -63,6 +65,19 @@ describe('parseEnv', () => {
       /LOG_LEVEL/,
     );
   });
+
+  describe.each(['BREAKER_FAILURES', 'BREAKER_PAUSE_SEC'] as const)(
+    '%s',
+    (name) => {
+      it('is read as a number', () => {
+        expect(parseEnv({ ...base, [name]: '3' })[name]).toBe(3);
+      });
+
+      it.each(['', 'abc', '0', '-1', '1.5'])('rejects %p', (value) => {
+        expect(() => parseEnv({ ...base, [name]: value })).toThrow(name);
+      });
+    },
+  );
 
   describe('DATABASE_URL', () => {
     it('is required and named in the error when missing', () => {

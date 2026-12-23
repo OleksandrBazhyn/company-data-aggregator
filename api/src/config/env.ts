@@ -1,5 +1,9 @@
 import * as z from 'zod';
 import { MOCK_FAULTS } from '../providers/mock.provider.js';
+import {
+  DEFAULT_BREAKER_FAILURES,
+  DEFAULT_BREAKER_PAUSE_SEC,
+} from '../resilience/breaker-provider.js';
 
 const envSchema = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
@@ -27,6 +31,17 @@ const envSchema = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(z.string()).min(1, 'must name at least one provider')),
+  // Failures in a row that stop the calls to a source, and for how long (D-13).
+  BREAKER_FAILURES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_BREAKER_FAILURES),
+  BREAKER_PAUSE_SEC: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_BREAKER_PAUSE_SEC),
   // Breaks the mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });

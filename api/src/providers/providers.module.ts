@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { BreakerProvider } from '../resilience/breaker-provider.js';
 import {
   type CacheEntry,
   CachedProvider,
@@ -37,6 +38,10 @@ function createProviders(
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
   const snapshots = new PrismaSnapshotStore(prisma);
+  const breaker = {
+    failures: config.get('BREAKER_FAILURES', { infer: true }),
+    pauseMs: config.get('BREAKER_PAUSE_SEC', { infer: true }) * 1000,
+  };
 
   return [...names].map((name) => {
     const create = AVAILABLE.get(name);
@@ -46,7 +51,8 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    const limited = new LimitProvider(create(config));
+    const guarded = new BreakerProvider(create(config), breaker);
+    const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
     return new SingleFlightProvider(new CachedProvider(source, cache));
