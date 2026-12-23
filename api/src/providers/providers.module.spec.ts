@@ -2,6 +2,8 @@ import { jest } from '@jest/globals';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
@@ -9,6 +11,13 @@ import {
   type ProviderResponse,
 } from './provider.interface.js';
 import { ProvidersModule } from './providers.module.js';
+
+// No database in unit tests: an empty table.
+const providerSnapshot = {
+  findUnique: () => Promise.resolve(null),
+  upsert: () => Promise.resolve(),
+  deleteMany: () => Promise.resolve(),
+};
 
 // Goes through the real ConfigModule, so the parsed array is what gets injected.
 async function load(
@@ -27,9 +36,13 @@ async function load(
         ignoreEnvFile: true,
         validate: (raw) => parseEnv(raw as Record<string, string | undefined>),
       }),
+      PrismaModule,
       ProvidersModule,
     ],
-  }).compile();
+  })
+    .overrideProvider(PrismaService)
+    .useValue({ providerSnapshot })
+    .compile();
 
   return moduleRef.get(COMPANY_PROVIDERS);
 }

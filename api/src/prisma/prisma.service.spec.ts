@@ -2,9 +2,14 @@ import { jest } from '@jest/globals';
 import { Global, Injectable, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaModule } from './prisma.module.js';
 import type { Env } from '../config/env.js';
-import { PrismaService } from './prisma.service.js';
+import {
+  poolConfig,
+  PrismaService,
+  QUERY_TIMEOUT_MS,
+} from './prisma.service.js';
 
 // Port 1 is never a Postgres server, so these unit tests need no database.
 const UNREACHABLE_URL = 'postgresql://user:hunter2@127.0.0.1:1/db';
@@ -23,6 +28,22 @@ describe('PrismaService', () => {
     createService();
 
     expect(get.mock.calls[0]?.[0]).toBe('DATABASE_URL');
+  });
+
+  it('hands the query timeout down to the pg client', async () => {
+    const adapter = await new PrismaPg(poolConfig(UNREACHABLE_URL)).connect();
+    const pool = adapter.underlyingDriver();
+    // Built as the pool builds it, but never connected.
+    const client = new pool.Client(pool.options) as unknown as {
+      connectionParameters: Record<string, unknown>;
+    };
+
+    expect(client.connectionParameters).toMatchObject({
+      query_timeout: QUERY_TIMEOUT_MS,
+      // A pooler may refuse the connection because of it.
+      statement_timeout: false,
+    });
+    await adapter.dispose();
   });
 
   it('fails on init when the database is unreachable', async () => {

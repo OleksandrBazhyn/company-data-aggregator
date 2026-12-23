@@ -4,17 +4,30 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import type { Env } from '../config/env.js';
 
+/**
+ * The client gives up on a silent query. No `statement_timeout`: it is a startup
+ * parameter, which a pooler such as the one of Neon may reject (D-19).
+ */
+export const QUERY_TIMEOUT_MS = 10_000;
+
+export function poolConfig(connectionString: string) {
+  return {
+    connectionString,
+    // pg waits forever by default, which would hang the caller instead of failing.
+    connectionTimeoutMillis: 5000,
+    query_timeout: QUERY_TIMEOUT_MS,
+  };
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
   constructor(configService: ConfigService<Env, true>) {
-    const adapter = new PrismaPg({
-      connectionString: configService.get('DATABASE_URL', { infer: true }),
-      // pg waits forever by default, which would hang the startup instead of failing it.
-      connectionTimeoutMillis: 5000,
-    });
+    const adapter = new PrismaPg(
+      poolConfig(configService.get('DATABASE_URL', { infer: true })),
+    );
     super({ adapter });
   }
 

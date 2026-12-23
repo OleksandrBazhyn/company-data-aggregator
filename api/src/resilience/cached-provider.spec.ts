@@ -30,6 +30,10 @@ const notCacheable: [string, ProviderResponse][] = [
   ),
   ['unknown', { status: 'unknown', fetchedAt: '2026-01-01T00:00:00.000Z' }],
   ['a partial answer', { ...found('partial'), unavailable: ['licenses'] }],
+  [
+    'a stale answer',
+    { ...found('old'), stale: { errorClass: 'transient', reason: 'timeout' } },
+  ],
 ];
 
 function setup({ freshSec = FRESH_SEC } = {}) {
