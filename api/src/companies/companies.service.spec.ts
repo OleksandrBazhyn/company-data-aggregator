@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import { BadGatewayException, NotFoundException } from '@nestjs/common';
+import { MetricsService } from '../metrics/metrics.service.js';
 import { MockProvider } from '../providers/mock.provider.js';
 import type {
   CompanyDataProvider,
@@ -44,7 +45,7 @@ const broken: CompanyDataProvider = {
 };
 
 const lookup = (...providers: CompanyDataProvider[]) =>
-  new CompaniesService(providers).lookup(CODE);
+  new CompaniesService(providers, new MetricsService()).lookup(CODE);
 
 describe('CompaniesService.lookup', () => {
   describe('when there is no data', () => {
@@ -76,12 +77,12 @@ describe('CompaniesService.lookup', () => {
         .fn<CompanyDataProvider['fetch']>()
         .mockResolvedValue(found({}));
 
-      await new CompaniesService([{ ...fake('a', unknown), fetch }]).lookup(
-        CODE,
-        {
-          refresh,
-        },
-      );
+      await new CompaniesService(
+        [{ ...fake('a', unknown), fetch }],
+        new MetricsService(),
+      ).lookup(CODE, {
+        refresh,
+      });
 
       expect(fetch).toHaveBeenCalledWith(
         CODE,
@@ -298,7 +299,9 @@ describe('CompaniesService.lookup', () => {
         stale: { errorClass: 'blocked', reason: 'auth' },
       };
       const without = (...providers: CompanyDataProvider[]) =>
-        new CompaniesService(providers).lookup(CODE, { stale: false });
+        new CompaniesService(providers, new MetricsService()).lookup(CODE, {
+          stale: false,
+        });
 
       it('reports the failure behind it and drops the data', async () => {
         const result = await without(fake('a', old), fake('b', found({})));

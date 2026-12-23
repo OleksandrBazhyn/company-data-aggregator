@@ -14,6 +14,9 @@ export const LOG_DESTINATION = Symbol('LOG_DESTINATION');
 
 const requestIdSchema = z.uuid();
 
+/** Asked every few seconds by a platform or a monitor. */
+const PROBE_PATH = /^\/(health(\/(live|ready))?|metrics)\/?(\?|$)/;
+
 /**
  * Takes the id of the caller only if it is a UUID: anything else would let a
  * client write whatever it likes into the log.
@@ -31,11 +34,20 @@ function loggerOptions(level: Env['LOG_LEVEL']): Options {
     hooks: { streamWrite: maskLine },
     genReqId: requestId,
     // So that a higher `LOG_LEVEL` still keeps the requests that failed.
+    // Not `autoLogging.ignore`: that would drop the failed probes too.
     customLogLevel: (
-      _: IncomingMessage,
+      req: IncomingMessage,
       res: ServerResponse,
       error?: Error,
-    ): 'error' | 'info' => (error || res.statusCode >= 500 ? 'error' : 'info'),
+    ): 'error' | 'info' | 'silent' => {
+      if (error || res.statusCode >= 500) return 'error';
+      // A probe the monitor gave up on still has to leave a record.
+      const probe =
+        res.writableFinished &&
+        res.statusCode < 400 &&
+        PROBE_PATH.test(req.url ?? '');
+      return probe ? 'silent' : 'info';
+    },
     // Records made during a request carry its id, not the whole request.
     quietReqLogger: true,
     // Headers and bodies are not logged at all.

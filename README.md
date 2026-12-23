@@ -22,6 +22,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Answers are cached while fresh, `not_found` included; failures and partial answers never are | [`cached-provider.spec.ts`](api/src/resilience/cached-provider.spec.ts), [try it](#try-it) |
 | Identical parallel requests make one call to a source, and a client giving up does not cancel it | [`single-flight-provider.spec.ts`](api/src/resilience/single-flight-provider.spec.ts) |
 | JSON logs with a request id; secrets, tax numbers, phones and emails are masked on the finished line | [`logging.spec.ts`](api/src/logging/logging.spec.ts), [`mask.spec.ts`](api/src/logging/mask.spec.ts) |
+| `/health/live` needs nothing, `/health/ready` turns red without the database (checked at most once in 30 s); `/metrics` shows requests, calls to each source and their time, cache hits and the breaker state | [`metrics.spec.ts`](api/src/metrics/metrics.spec.ts), [`health.controller.spec.ts`](api/src/health/health.controller.spec.ts), [`app.e2e-spec.ts`](api/test/app.e2e-spec.ts), [try it](#try-it) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
 **Not there yet:** webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
@@ -36,7 +37,9 @@ cp api/.env.example api/.env   # use the same password as in .env
 docker compose up
 ```
 
-The API starts on <http://localhost:3000>, with Swagger at [`/docs`](http://localhost:3000/docs) and a database health check at [`/health`](http://localhost:3000/health).
+The API starts on <http://localhost:3000>, with Swagger at [`/docs`](http://localhost:3000/docs), health checks at [`/health/live`](http://localhost:3000/health/live) and [`/health/ready`](http://localhost:3000/health/ready) (`/health` is the same as `ready`), and Prometheus metrics at [`/metrics`](http://localhost:3000/metrics).
+
+Point platform probes and monitors at `/health/live`: `ready` asks the database at most once in 30 s and repeats the last result in between, but even that keeps a sleeping database awake.
 
 ## Try it
 
@@ -46,6 +49,17 @@ curl -i http://localhost:3000/companies/00000000                # 404: every sou
 curl -i http://localhost:3000/companies/99999999                # 502: the source cannot answer
 curl -i "http://localhost:3000/companies/12345678?refresh=true" # skips the cache
 curl -i "http://localhost:3000/companies/12345678?stale=false"  # takes no stale data
+curl -s http://localhost:3000/metrics | grep -E "^(source|http)_"  # what the above did
+```
+
+Among the metrics, after these commands on a fresh start:
+
+```text
+source_calls_total{source="mock",outcome="found"} 2
+source_calls_total{source="mock",outcome="transient"} 2
+source_cache_lookups_total{source="mock",result="hit"} 1
+source_breaker_state{source="mock",state="closed"} 1
+http_requests_total{method="GET",route="/companies/:edrpou",status="502"} 1
 ```
 
 Three requests in a row for `99999999` also open the mock's circuit breaker: for 60 s every code that is not in the cache fails the same way (`502`, or old data marked `stale`).

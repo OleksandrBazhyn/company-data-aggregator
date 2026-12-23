@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 import { CompaniesService } from '../companies/companies.service.js';
+import { MetricsService } from '../metrics/metrics.service.js';
 import { httpFailure } from '../providers/http-failure.js';
 import type {
   CompanyDataProvider,
@@ -372,10 +373,10 @@ describe('DeadlineProvider', () => {
 
   it('is one deadline for all sources of a lookup', async () => {
     const lookup = watch(
-      new CompaniesService([
-        setup({ name: 'a' }).provider,
-        setup({ name: 'b' }).provider,
-      ]).lookup(CODE),
+      new CompaniesService(
+        [setup({ name: 'a' }).provider, setup({ name: 'b' }).provider],
+        new MetricsService(),
+      ).lookup(CODE),
     );
 
     await advance(DEADLINE_MS);

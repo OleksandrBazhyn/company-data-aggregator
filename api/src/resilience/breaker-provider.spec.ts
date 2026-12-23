@@ -583,3 +583,84 @@ describe('BreakerProvider', () => {
     });
   });
 });
+
+describe('BreakerProvider onCall', () => {
+  function watched() {
+    let time = 0;
+    const fetch = jest.fn<CompanyDataProvider['fetch']>();
+    const onCall =
+      jest.fn<(response: ProviderResponse, durationMs: number) => void>();
+    const breaker = new BreakerProvider(
+      { ...setup().source, fetch },
+      { failures: 1, pauseMs: PAUSE_MS, onCall },
+      () => time,
+    );
+    return { breaker, fetch, onCall, pass: (ms: number) => (time += ms) };
+  }
+
+  beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockReturnValue());
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reports the answer of a call and how long it took', async () => {
+    const { breaker, fetch, onCall, pass } = watched();
+    fetch.mockImplementation(() => {
+      pass(120);
+      return Promise.resolve(found);
+    });
+
+    await breaker.fetch(CODE);
+
+    expect(onCall.mock.calls).toEqual([[found, 120]]);
+  });
+
+  it('reports nothing for a call kept away from the source', async () => {
+    const { breaker, fetch, onCall } = watched();
+    fetch.mockResolvedValue(down);
+
+    await breaker.fetch(CODE);
+    await breaker.fetch(CODE);
+
+    expect(onCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an aborted call once, as a timeout at the abort', async () => {
+    const { breaker, fetch, onCall, pass } = watched();
+    const call = held(fetch);
+    const controller = new AbortController();
+    const answer = breaker.fetch(CODE, { signal: controller.signal });
+
+    pass(5000);
+    controller.abort();
+    pass(1000);
+    call.resolve(found);
+    await answer;
+
+    expect(onCall.mock.calls).toEqual([[timedOut, 5000]]);
+  });
+
+  it('reports a rejected call as bad content', async () => {
+    const { breaker, fetch, onCall } = watched();
+    fetch.mockRejectedValue(new Error('bug'));
+
+    await expect(breaker.fetch(CODE)).rejects.toThrow('bug');
+
+    expect(onCall.mock.calls).toEqual([
+      [{ status: 'failed', errorClass: 'bad_content', reason: 'parse' }, 0],
+    ]);
+  });
+});
+
+describe('BreakerProvider.state', () => {
+  beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockReturnValue());
+  afterEach(() => jest.restoreAllMocks());
+
+  it('is half-open once the pause is over, before any call', async () => {
+    const { breaker, fetch, pass } = setup();
+    await ask(breaker, fetch, ...opening);
+
+    pass(PAUSE_MS - 1);
+    expect(breaker.state).toBe('open');
+    pass(1);
+    expect(breaker.state).toBe('half-open');
+  });
+});

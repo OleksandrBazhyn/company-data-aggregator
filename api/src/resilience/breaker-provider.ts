@@ -15,6 +15,8 @@ export interface BreakerOptions {
   /** Failures in a row that open the breaker. */
   failures: number;
   pauseMs: number;
+  /** Told of every call that reached the source, once. */
+  onCall?: (response: ProviderResponse, durationMs: number) => void;
 }
 
 export type BreakerState = 'closed' | 'open' | 'half-open';
@@ -59,9 +61,11 @@ export class BreakerProvider implements CompanyDataProvider {
     this.concurrency = provider.concurrency;
   }
 
-  /** Becomes `half-open` with the first call after the pause. */
+  /** `half-open` as soon as the pause is over: the next call is a trial. */
   get state(): BreakerState {
-    return this.current;
+    return this.current === 'open' && this.now() >= this.openUntil
+      ? 'half-open'
+      : this.current;
   }
 
   /** The answer to a call made now, if it may not go to the source. */
@@ -93,10 +97,12 @@ export class BreakerProvider implements CompanyDataProvider {
     const { period } = this;
     const { signal } = sourceOptions;
     let settled = false;
+    const startedAt = this.now();
     const settle = (response: ProviderResponse) => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', abandon);
+      this.options.onCall?.(response, this.now() - startedAt);
       if (period === this.period) this.record(response);
     };
     const abandon = () =>

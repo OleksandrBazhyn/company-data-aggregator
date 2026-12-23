@@ -15,6 +15,7 @@ import type {
   LicenseModule,
   VatInfo,
 } from '../domain/types.js';
+import { MetricsService } from '../metrics/metrics.service.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -71,6 +72,7 @@ export class CompaniesService {
   constructor(
     @Inject(COMPANY_PROVIDERS)
     private readonly providers: CompanyDataProvider[],
+    private readonly metrics: MetricsService,
   ) {}
 
   async lookup(
@@ -80,6 +82,11 @@ export class CompaniesService {
     const answers = await Promise.all(
       this.providers.map(async (provider) => {
         const response = await this.ask(provider, code, refresh);
+        // A refresh does not look into the cache.
+        if (!refresh) {
+          const hit = 'cached' in response && response.cached;
+          this.metrics.cacheLookup(provider.name, hit ? 'hit' : 'miss');
+        }
         return {
           name: provider.name,
           response: stale ? response : refuseStale(response),
