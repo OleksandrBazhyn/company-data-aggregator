@@ -89,7 +89,7 @@ describe('Snapshots after a restart (e2e)', () => {
         sources: {
           mock: {
             status: 'found',
-            stale: true,
+            origin: 'stale',
             fetchedAt: saved.fetchedAt.toISOString(),
             errorClass,
             error,

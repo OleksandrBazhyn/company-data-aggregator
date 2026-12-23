@@ -59,8 +59,10 @@ export type ProviderResponse =
        * failed this time; `fetchedAt` is then the time of that answer.
        */
       stale?: Pick<ProviderFailure, 'errorClass' | 'reason'>;
+      /** Set by the cache, never by a source. */
+      cached?: true;
     }
-  | { status: 'not_found'; fetchedAt: string }
+  | { status: 'not_found'; fetchedAt: string; cached?: true }
   /** The source answered, but it is impossible to tell either way. */
   | { status: 'unknown'; fetchedAt: string }
   | ProviderFailure;

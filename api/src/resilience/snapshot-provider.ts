@@ -27,10 +27,23 @@ interface CodeState {
   users: number;
   /** The latest started call whose answer was queued for the store. */
   written: number;
+  /** Grows each time the source says it has no such company. */
+  absences: number;
   /** Settles when the queue is empty; never rejects. */
   writing?: Promise<void>;
   /** The write waiting behind the running one; a newer one replaces it. */
   next?: Write;
+}
+
+/** A snapshot read ahead of the moment it may be needed. */
+export interface PreparedSnapshot {
+  /**
+   * The snapshot, marked stale, if it has been read and may still be served;
+   * otherwise the failure. Synchronous, so that it fits into a deadline.
+   */
+  take(): ProviderResponse;
+  /** To be called once, when the snapshot is no longer wanted. */
+  done(): void;
 }
 
 interface Write {
@@ -59,6 +72,12 @@ export class SnapshotProvider implements CompanyDataProvider {
    */
   private readonly forgotten = new Map<string, number>();
   private calls = 0;
+  /**
+   * Whether the source rejected our key or login in its latest answer that
+   * tells, and the call that got it. An answer may arrive after every client has
+   * left, and no snapshot may stand in for it then (D-10).
+   */
+  private access = { call: 0, refused: false };
 
   constructor(
     private readonly provider: CompanyDataProvider,
@@ -79,13 +98,12 @@ export class SnapshotProvider implements CompanyDataProvider {
     code: string,
     options: FetchOptions = {},
   ): Promise<ProviderResponse> {
-    const state = this.states.get(code) ?? { users: 0, written: 0 };
-    this.states.set(code, state);
-    state.users += 1;
+    const state = this.acquire(code);
     const call = ++this.calls;
 
     try {
       const response = await this.ask(code, options);
+      this.noteAccess(response, call);
       if (response.status === 'failed') {
         return await this.fallBack(code, response, state);
       }
@@ -94,6 +112,26 @@ export class SnapshotProvider implements CompanyDataProvider {
     } finally {
       this.release(code, state);
     }
+  }
+
+  /** Starts to read a snapshot for a source that has not answered yet. */
+  standIn(code: string, failure: ProviderFailure): PreparedSnapshot {
+    // One hold for the read, one until the caller is done with the answer.
+    const state = this.acquire(code);
+    this.acquire(code);
+    const { absences } = state;
+    let read: ProviderResponse = failure;
+    void this.fallBack(code, failure, state)
+      .then((response) => {
+        read = response;
+      })
+      .finally(() => this.release(code, state));
+
+    return {
+      take: () =>
+        this.access.refused || state.absences !== absences ? failure : read,
+      done: () => this.release(code, state),
+    };
   }
 
   /** The call to the source; never rejects. */
@@ -108,6 +146,23 @@ export class SnapshotProvider implements CompanyDataProvider {
       this.logger.error(`Provider "${this.name}" rejected`, error);
       return { status: 'failed', errorClass: 'bad_content', reason: 'parse' };
     }
+  }
+
+  /**
+   * Only a rejected key or login (`our_fault` with reason `auth`) and an answer
+   * that proves the access works change the mark. A rejected input is about one
+   * code, and other failures do not say whether we would be let in.
+   */
+  private noteAccess(response: ProviderResponse, call: number): void {
+    const refused = response.status === 'failed';
+    if (
+      refused &&
+      (response.errorClass !== 'our_fault' || response.reason !== 'auth')
+    ) {
+      return;
+    }
+    if (call < this.access.call) return;
+    this.access = { call, refused };
   }
 
   /**
@@ -137,7 +192,10 @@ export class SnapshotProvider implements CompanyDataProvider {
     if (call < state.written) return;
 
     state.written = call;
-    if (response.status === 'not_found') this.forget(code, call);
+    if (response.status === 'not_found') {
+      state.absences += 1;
+      this.forget(code, call);
+    }
     this.enqueue(code, state, { call, run });
   }
 
@@ -176,6 +234,17 @@ export class SnapshotProvider implements CompanyDataProvider {
     }
     state.writing = undefined;
     this.release(code, state);
+  }
+
+  private acquire(code: string): CodeState {
+    const state = this.states.get(code) ?? {
+      users: 0,
+      written: 0,
+      absences: 0,
+    };
+    this.states.set(code, state);
+    state.users += 1;
+    return state;
   }
 
   private release(code: string, state: CodeState): void {

@@ -211,6 +211,7 @@ describe('maskText', () => {
   it.each([
     'Company 12345678 not found',
     '/companies/00000001?refresh=true',
+    '/companies/00000001?stale=false',
     'status 200 after 1532 ms',
     'expires 2026-12-22T10:15:30.000Z',
     'valid from 2026-01-01 to 2027-01-01',

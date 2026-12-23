@@ -36,6 +36,12 @@ const notCacheable: [string, ProviderResponse][] = [
   ],
 ];
 
+/** What the cache gives back for an answer it has kept. */
+const fromCache = (response: ProviderResponse) => ({
+  ...response,
+  cached: true,
+});
+
 function setup({ freshSec = FRESH_SEC } = {}) {
   let time = START;
   const store = new MemoryStore<CacheEntry>({ now: () => new Date(time) });
@@ -82,7 +88,7 @@ describe('CachedProvider', () => {
     await cached.fetch(CODE);
     advance(FRESH_SEC * 1000 - 1);
     // Equality covers `fetchedAt`: it stays the time the source answered.
-    await expect(cached.fetch(CODE)).resolves.toEqual(response);
+    await expect(cached.fetch(CODE)).resolves.toEqual(fromCache(response));
     expect(fetch).toHaveBeenCalledTimes(1);
 
     advance(1);
@@ -147,7 +153,7 @@ describe('CachedProvider', () => {
     fetch.mockResolvedValue(complete);
 
     await cached.fetch(CODE);
-    await expect(cached.fetch(CODE)).resolves.toEqual(complete);
+    await expect(cached.fetch(CODE)).resolves.toEqual(fromCache(complete));
 
     expect(fetch).toHaveBeenCalledTimes(1);
   });
@@ -178,7 +184,9 @@ describe('CachedProvider', () => {
       // The later `fetchedAt` of the slow call must not make it win.
       await older(found('older', '2026-01-01T00:05:00.000Z'));
 
-      await expect(context.cached.fetch(CODE)).resolves.toEqual(found('newer'));
+      await expect(context.cached.fetch(CODE)).resolves.toEqual(
+        fromCache(found('newer')),
+      );
       expect(context.fetch).toHaveBeenCalledTimes(2);
     });
 
@@ -190,7 +198,9 @@ describe('CachedProvider', () => {
       await older(found('older'));
       await newer(found('newer'));
 
-      await expect(context.cached.fetch(CODE)).resolves.toEqual(found('newer'));
+      await expect(context.cached.fetch(CODE)).resolves.toEqual(
+        fromCache(found('newer')),
+      );
     });
 
     it('updates the entry again once it has expired', async () => {
@@ -204,7 +214,9 @@ describe('CachedProvider', () => {
       context.fetch.mockResolvedValue(found('next'));
       await context.cached.fetch(CODE);
 
-      await expect(context.cached.fetch(CODE)).resolves.toEqual(found('next'));
+      await expect(context.cached.fetch(CODE)).resolves.toEqual(
+        fromCache(found('next')),
+      );
       expect(context.fetch).toHaveBeenCalledTimes(3);
     });
   });
@@ -221,7 +233,7 @@ describe('CachedProvider', () => {
       await expect(cached.fetch(CODE, { refresh: true })).resolves.toEqual(
         response,
       );
-      await expect(cached.fetch(CODE)).resolves.toEqual(response);
+      await expect(cached.fetch(CODE)).resolves.toEqual(fromCache(response));
       expect(fetch).toHaveBeenCalledTimes(2);
     });
 
@@ -236,7 +248,9 @@ describe('CachedProvider', () => {
         await expect(cached.fetch(CODE, { refresh: true })).resolves.toEqual(
           response,
         );
-        await expect(cached.fetch(CODE)).resolves.toEqual(found('first'));
+        await expect(cached.fetch(CODE)).resolves.toEqual(
+          fromCache(found('first')),
+        );
         expect(fetch).toHaveBeenCalledTimes(2);
       },
     );
@@ -254,7 +268,9 @@ describe('CachedProvider', () => {
     spoil(await cached.fetch(CODE));
     spoil(await cached.fetch(CODE));
 
-    await expect(cached.fetch(CODE)).resolves.toEqual(found('first'));
+    await expect(cached.fetch(CODE)).resolves.toEqual(
+      fromCache(found('first')),
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
