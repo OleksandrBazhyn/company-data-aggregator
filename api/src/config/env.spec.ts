@@ -13,6 +13,7 @@ describe('parseEnv', () => {
       MOCK_FAULT: 'none',
       BREAKER_FAILURES: 5,
       BREAKER_PAUSE_SEC: 60,
+      REQUEST_DEADLINE_MS: 10_000,
     });
   });
 
@@ -78,6 +79,20 @@ describe('parseEnv', () => {
       });
     },
   );
+
+  describe('REQUEST_DEADLINE_MS', () => {
+    it('is read as a number', () => {
+      expect(
+        parseEnv({ ...base, REQUEST_DEADLINE_MS: '300' }).REQUEST_DEADLINE_MS,
+      ).toBe(300);
+    });
+
+    it.each(['', 'abc', '0', '-1', '1.5', '600001'])('rejects %p', (value) => {
+      expect(() => parseEnv({ ...base, REQUEST_DEADLINE_MS: value })).toThrow(
+        /REQUEST_DEADLINE_MS/,
+      );
+    });
+  });
 
   describe('DATABASE_URL', () => {
     it('is required and named in the error when missing', () => {

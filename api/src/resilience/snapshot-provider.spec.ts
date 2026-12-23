@@ -515,7 +515,7 @@ describe('SnapshotProvider', () => {
         sources: {
           demo: {
             status: 'found',
-            stale: true,
+            origin: 'stale',
             fetchedAt,
             errorClass: 'transient',
             error: 'timeout',

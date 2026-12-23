@@ -29,7 +29,13 @@ describe('CompaniesController', () => {
     licenses: [],
     modules: [],
     certificates: [],
-    sources: { mock: { status: 'found' } },
+    sources: {
+      mock: {
+        status: 'found',
+        origin: 'live',
+        fetchedAt: '2026-01-01T00:00:00.000Z',
+      },
+    },
   };
 
   const get = (code: string) =>
@@ -75,40 +81,39 @@ describe('CompaniesController', () => {
     },
   );
 
-  it.each([true, false])(
-    'passes refresh=%s to the service',
-    async (refresh) => {
-      await get(`12345678?refresh=${refresh}`).expect(200);
+  describe.each(['refresh', 'stale'])('the %s parameter', (name) => {
+    it.each([true, false])('passes %s to the service', async (value) => {
+      await get(`12345678?${name}=${value}`).expect(200);
 
-      expect(lookup).toHaveBeenCalledWith('12345678', { refresh });
-    },
-  );
+      expect(lookup).toHaveBeenCalledWith('12345678', { [name]: value });
+    });
 
-  it.each(['1', 'yes', 'TRUE', '', 'true&refresh=false'])(
-    'answers 400 for refresh=%s and does not call the service',
-    async (value) => {
-      await get(`12345678?refresh=${value}`).expect(400);
+    it.each(['1', 'yes', 'TRUE', '', `true&${name}=false`])(
+      'answers 400 for "%s" and does not call the service',
+      async (value) => {
+        await get(`12345678?${name}=${value}`).expect(400);
 
-      expect(lookup).not.toHaveBeenCalled();
-    },
-  );
-
-  it('documents refresh as an optional boolean', () => {
-    const document = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder().build(),
+        expect(lookup).not.toHaveBeenCalled();
+      },
     );
 
-    expect(
-      document.paths['/companies/{edrpou}']?.get?.parameters,
-    ).toContainEqual(
-      expect.objectContaining({
-        name: 'refresh',
-        in: 'query',
-        required: false,
-        schema: { type: 'boolean' },
-      }),
-    );
+    it('is documented as an optional boolean', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+
+      expect(
+        document.paths['/companies/{edrpou}']?.get?.parameters,
+      ).toContainEqual(
+        expect.objectContaining({
+          name,
+          in: 'query',
+          required: false,
+          schema: { type: 'boolean' },
+        }),
+      );
+    });
   });
 
   it.each([

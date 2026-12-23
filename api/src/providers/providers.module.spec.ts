@@ -62,6 +62,7 @@ describe('ProvidersModule', () => {
     MOCK_FAULT: process.env['MOCK_FAULT'],
     BREAKER_FAILURES: process.env['BREAKER_FAILURES'],
     BREAKER_PAUSE_SEC: process.env['BREAKER_PAUSE_SEC'],
+    REQUEST_DEADLINE_MS: process.env['REQUEST_DEADLINE_MS'],
   };
   // Assigning `undefined` to process.env stores the string "undefined".
   afterEach(() => {
@@ -175,6 +176,21 @@ describe('ProvidersModule', () => {
       await expect(lookup('12345678')).resolves.toMatchObject({
         status: 'found',
       });
+    });
+
+    it('stops waiting after REQUEST_DEADLINE_MS', async () => {
+      source.mockReturnValue(new Promise(() => undefined));
+      process.env['REQUEST_DEADLINE_MS'] = '300';
+      const [mock] = await load('mock');
+      let answer: ProviderResponse | undefined;
+      void mock!.fetch('12345678').then((response) => (answer = response));
+
+      await jest.advanceTimersByTimeAsync(300);
+
+      expect(answer).toMatchObject({ reason: 'timeout' });
+      await jest.advanceTimersByTimeAsync(
+        2 * DEFAULT_PROVIDER_TIMEOUT_MS + RETRY_BASE_DELAY_MS,
+      );
     });
 
     it('keeps the calls over the limit of a source away from it', async () => {

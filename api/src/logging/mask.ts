@@ -40,7 +40,7 @@ function isSensitiveName(name: string): boolean {
 }
 
 /** Query parameters whose value may be logged; any other may hold anything. */
-const LOGGED_PARAMETERS = new Set(['refresh']);
+const LOGGED_PARAMETERS = new Set(['refresh', 'stale']);
 
 function maskQuery(_: string, query: string): string {
   const parameters = query.split('&').map((parameter) => {

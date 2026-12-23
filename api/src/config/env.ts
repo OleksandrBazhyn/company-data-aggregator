@@ -4,6 +4,7 @@ import {
   DEFAULT_BREAKER_FAILURES,
   DEFAULT_BREAKER_PAUSE_SEC,
 } from '../resilience/breaker-provider.js';
+import { DEFAULT_REQUEST_DEADLINE_MS } from '../resilience/deadline-provider.js';
 
 const envSchema = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
@@ -42,6 +43,13 @@ const envSchema = z.object({
     .int()
     .min(1)
     .default(DEFAULT_BREAKER_PAUSE_SEC),
+  // The longest a request waits for the sources (D-12).
+  REQUEST_DEADLINE_MS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(600_000)
+    .default(DEFAULT_REQUEST_DEADLINE_MS),
   // Breaks the mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });

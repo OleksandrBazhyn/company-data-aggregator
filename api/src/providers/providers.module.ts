@@ -7,6 +7,7 @@ import {
   type CacheEntry,
   CachedProvider,
 } from '../resilience/cached-provider.js';
+import { DeadlineProvider } from '../resilience/deadline-provider.js';
 import { LimitProvider } from '../resilience/limit-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
 import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
@@ -42,6 +43,7 @@ function createProviders(
     failures: config.get('BREAKER_FAILURES', { infer: true }),
     pauseMs: config.get('BREAKER_PAUSE_SEC', { infer: true }) * 1000,
   };
+  const deadlineMs = config.get('REQUEST_DEADLINE_MS', { infer: true });
 
   return [...names].map((name) => {
     const create = AVAILABLE.get(name);
@@ -55,7 +57,11 @@ function createProviders(
     const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
-    return new SingleFlightProvider(new CachedProvider(source, cache));
+    return new DeadlineProvider(
+      new SingleFlightProvider(new CachedProvider(source, cache)),
+      source,
+      deadlineMs,
+    );
   });
 }
 

@@ -43,7 +43,7 @@ export class CachedProvider implements CompanyDataProvider {
   peek(code: string): CachedResponse | undefined {
     const cached = this.store.get(this.key(code));
     // Copies on the way in and out: a consumer must not change the cache.
-    return cached && structuredClone(cached.response);
+    return cached && { ...structuredClone(cached.response), cached: true };
   }
 
   async fetch(

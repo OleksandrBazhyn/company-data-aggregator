@@ -24,6 +24,12 @@ const timedOut: ProviderResponse = {
   reason: 'timeout',
 };
 
+/** What the cache gives back for an answer it has kept. */
+const fromCache = (response: ProviderResponse) => ({
+  ...response,
+  cached: true,
+});
+
 /** The stack of the application, over a source that answers when told to. */
 function setup({ timeoutMs }: { timeoutMs?: number } = {}) {
   const calls: {
@@ -151,7 +157,9 @@ describe('SingleFlightProvider', () => {
       calls[0]!.answer(found('first'));
       await settle();
 
-      await expect(provider.fetch(CODE)).resolves.toEqual(found('first'));
+      await expect(provider.fetch(CODE)).resolves.toEqual(
+        fromCache(found('first')),
+      );
       expect(fetch).toHaveBeenCalledTimes(1);
     });
 
@@ -238,7 +246,9 @@ describe('SingleFlightProvider', () => {
       calls[0]!.answer(found('older'));
       await expect(older).resolves.toEqual(found('older'));
 
-      await expect(provider.fetch(CODE)).resolves.toEqual(found('newer'));
+      await expect(provider.fetch(CODE)).resolves.toEqual(
+        fromCache(found('newer')),
+      );
     });
 
     it('is shared by parallel refreshes and later plain requests', async () => {
@@ -276,7 +286,9 @@ describe('SingleFlightProvider', () => {
       await first;
       void provider.fetch(CODE, { refresh: true });
 
-      await expect(provider.fetch(CODE)).resolves.toEqual(found('first'));
+      await expect(provider.fetch(CODE)).resolves.toEqual(
+        fromCache(found('first')),
+      );
     });
   });
 });

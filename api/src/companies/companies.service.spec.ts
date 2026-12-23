@@ -200,9 +200,9 @@ describe('CompaniesService.lookup', () => {
       expect(result.edrpou).toBe(CODE);
       expect(result.name).toBe(name);
       expect(result.sources).toEqual({
-        a: { status: 'found' },
+        a: { status: 'found', origin: 'live', fetchedAt },
         b: { status: 'failed', errorClass: 'transient', error: 'network' },
-        c: { status: 'not_found' },
+        c: { status: 'not_found', origin: 'live', fetchedAt },
       });
     });
 
@@ -250,6 +250,8 @@ describe('CompaniesService.lookup', () => {
 
       expect(result.sources['a']).toEqual({
         status: 'found',
+        origin: 'partial',
+        fetchedAt,
         unavailable: ['vat'],
       });
     });
@@ -267,10 +269,63 @@ describe('CompaniesService.lookup', () => {
       expect(result.name).toBe(name);
       expect(result.sources['a']).toEqual({
         status: 'found',
-        stale: true,
+        origin: 'stale',
         fetchedAt,
         errorClass: 'blocked',
         error: 'auth',
+      });
+    });
+
+    it('marks what came from the cache, not_found included', async () => {
+      const result = await lookup(
+        fake('a', { ...found({ name }), cached: true }),
+        fake('b', { ...notFound, cached: true }),
+        fake('c', unknown),
+      );
+
+      expect(result.sources).toEqual({
+        a: { status: 'found', origin: 'cache', fetchedAt },
+        b: { status: 'not_found', origin: 'cache', fetchedAt },
+        c: { status: 'unknown' },
+      });
+    });
+
+    describe('for a consumer that takes no stale data', () => {
+      const old: ProviderResponse = {
+        status: 'found',
+        data: { name: 'Old', vat: { isPayer: false } },
+        fetchedAt,
+        stale: { errorClass: 'blocked', reason: 'auth' },
+      };
+      const without = (...providers: CompanyDataProvider[]) =>
+        new CompaniesService(providers).lookup(CODE, { stale: false });
+
+      it('reports the failure behind it and drops the data', async () => {
+        const result = await without(fake('a', old), fake('b', found({})));
+
+        expect(result).toMatchObject({ name: null, vat: null });
+        expect(result.sources['a']).toEqual({
+          status: 'failed',
+          errorClass: 'blocked',
+          error: 'auth',
+        });
+      });
+
+      it.each([
+        ['nothing else is there', []],
+        ['the rest is not_found', [fake('b', notFound)]],
+      ])('answers 502 when %s', async (_, others) => {
+        await expect(without(fake('a', old), ...others)).rejects.toThrow(
+          BadGatewayException,
+        );
+      });
+
+      it('takes a fresh answer from the cache', async () => {
+        const result = await without(
+          fake('a', { ...found({ name }), cached: true }),
+        );
+
+        expect(result.sources['a']).toMatchObject({ origin: 'cache' });
       });
     });
 

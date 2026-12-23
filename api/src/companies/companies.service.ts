@@ -28,15 +28,27 @@ import {
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
 
+/**
+ * Where an answer came from: the source just now, the cache, a snapshot taken
+ * before the source failed, or the source with a part of the data missing.
+ */
+export type Origin = 'live' | 'cache' | 'stale' | 'partial';
+
 export interface SourceState {
   status: ProviderResponse['status'];
-  unavailable?: readonly DataCategory[];
-  /** The data is old: the source failed, see `errorClass` and `error`. */
-  stale?: true;
-  /** Given for stale data only. */
+  /** Given for `found` and `not_found`, with `fetchedAt`. */
+  origin?: Origin;
+  /** When the source gave the answer. */
   fetchedAt?: string;
+  unavailable?: readonly DataCategory[];
+  /** Why there is no data, or why it is stale. */
   errorClass?: ProviderErrorClass;
   error?: ProviderFailureReason;
+}
+
+export interface LookupOptions extends Pick<FetchOptions, 'refresh'> {
+  /** `false` if the consumer takes no stale data; `true` by default. */
+  stale?: boolean;
 }
 
 export interface CompanyLookup {
@@ -63,13 +75,16 @@ export class CompaniesService {
 
   async lookup(
     code: string,
-    { refresh }: Pick<FetchOptions, 'refresh'> = {},
+    { refresh, stale = true }: LookupOptions = {},
   ): Promise<CompanyLookup> {
     const answers = await Promise.all(
-      this.providers.map(async (provider) => ({
-        name: provider.name,
-        response: await this.ask(provider, code, refresh),
-      })),
+      this.providers.map(async (provider) => {
+        const response = await this.ask(provider, code, refresh);
+        return {
+          name: provider.name,
+          response: stale ? response : refuseStale(response),
+        };
+      }),
     );
 
     const sources = Object.fromEntries(
@@ -171,6 +186,13 @@ function summarizeModules(
   ];
 }
 
+// Done here, not in the shared call: other clients may take the same answer.
+function refuseStale(response: ProviderResponse): ProviderResponse {
+  return response.status === 'found' && response.stale
+    ? { status: 'failed', ...response.stale }
+    : response;
+}
+
 function toSourceState(response: ProviderResponse): SourceState {
   switch (response.status) {
     case 'failed':
@@ -179,19 +201,28 @@ function toSourceState(response: ProviderResponse): SourceState {
         errorClass: response.errorClass,
         error: response.reason,
       };
-    case 'found':
-      if (response.stale) {
+    case 'found': {
+      const { status, fetchedAt, stale, unavailable, cached } = response;
+      if (stale) {
         return {
-          status: 'found',
-          stale: true,
-          fetchedAt: response.fetchedAt,
-          errorClass: response.stale.errorClass,
-          error: response.stale.reason,
+          status,
+          origin: 'stale',
+          fetchedAt,
+          errorClass: stale.errorClass,
+          error: stale.reason,
         };
       }
-      return response.unavailable
-        ? { status: 'found', unavailable: response.unavailable }
-        : { status: 'found' };
+      if (unavailable?.length) {
+        return { status, origin: 'partial', fetchedAt, unavailable };
+      }
+      return { status, origin: cached ? 'cache' : 'live', fetchedAt };
+    }
+    case 'not_found':
+      return {
+        status: response.status,
+        origin: response.cached ? 'cache' : 'live',
+        fetchedAt: response.fetchedAt,
+      };
     default:
       return { status: response.status };
   }
