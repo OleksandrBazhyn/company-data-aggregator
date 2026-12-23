@@ -6,6 +6,7 @@ import {
   type CacheEntry,
   CachedProvider,
 } from '../resilience/cached-provider.js';
+import { LimitProvider } from '../resilience/limit-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
 import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
 import { RetryProvider } from '../resilience/retry-provider.js';
@@ -45,7 +46,8 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    const retried = new RetryProvider(create(config));
+    const limited = new LimitProvider(create(config));
+    const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
     return new SingleFlightProvider(new CachedProvider(source, cache));
   });
