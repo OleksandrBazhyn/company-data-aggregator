@@ -11,14 +11,16 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Behaviour | Where it is shown |
 | --- | --- |
 | "No data" (404) and "source broken" (502) are different answers | [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [try it](#try-it) |
-| Every failure is classified (`transient`, `blocked`, `bad_content`, `our_fault`), the base for retries, fallback and alerts to come | [`http-failure.spec.ts`](api/src/providers/http-failure.spec.ts) |
-| Each source has its own timeout; a hung source is cut off and the other answers are still returned | [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts) |
+| Every failure is classified (`transient`, `blocked`, `bad_content`, `our_fault`), which decides what is retried and when old data may stand in; alerts will build on it | [`http-failure.spec.ts`](api/src/providers/http-failure.spec.ts) |
+| Each source has its own timeout per attempt; a hung source is cut off and the other answers are still returned | [`retry-provider.spec.ts`](api/src/resilience/retry-provider.spec.ts), [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts) |
+| A `transient` failure, a timeout included, is retried once after a random pause of up to 200 ms; other failures are not | [`retry-provider.spec.ts`](api/src/resilience/retry-provider.spec.ts) |
+| The last complete answer is kept in Postgres and, marked `stale` with its retrieval time, stands in for a failing source, also after a restart; not for `our_fault` | [`snapshot-provider.spec.ts`](api/src/resilience/snapshot-provider.spec.ts), [`snapshots.e2e-spec.ts`](api/test/snapshots.e2e-spec.ts), [break a source](#break-a-source) |
 | Answers are cached while fresh, `not_found` included; failures and partial answers never are | [`cached-provider.spec.ts`](api/src/resilience/cached-provider.spec.ts), [try it](#try-it) |
 | Identical parallel requests make one call to a source, and a client giving up does not cancel it | [`single-flight-provider.spec.ts`](api/src/resilience/single-flight-provider.spec.ts) |
 | JSON logs with a request id; secrets, tax numbers, phones and emails are masked on the finished line | [`logging.spec.ts`](api/src/logging/logging.spec.ts), [`mask.spec.ts`](api/src/logging/mask.spec.ts) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** retries and circuit breaker, last-known data from Postgres when a source is down, webhook alerts, auth and roles, web UI, public demo. The database schema exists, but a lookup does not use it so far. An answer from the cache is not yet marked as such and carries no retrieval time. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** circuit breaker, an overall deadline for a request, webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. An answer from the cache is not yet marked as such and carries no retrieval time. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -60,7 +62,7 @@ curl -i http://localhost:3000/companies/12345678
 | `empty`           | returns 200 without the expected data         |
 | `expired_session` | returns 200 with a login page instead of data |
 
-With the mock as the only source, every fault ends in `502 Bad Gateway`.
+With the mock as the only source, a company it has answered for in the last 24 hours comes back as `200` with `"stale": true`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice; with `slow` both attempts time out, so the answer takes about 10 s.
 
 ## Development
 

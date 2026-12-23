@@ -40,8 +40,9 @@ interface Write {
 
 /**
  * Remembers the last complete answer of a source and gives it, marked as stale,
- * when the source fails (D-3, D-10, D-11). It wraps the source itself, so that
- * it sees the timeout of the source before the outer deadlines do.
+ * when the source fails (D-3, D-10, D-11). It wraps the source with its retries,
+ * which end within their `timeoutMs`, so that only a final failure gets a
+ * snapshot, and before the outer deadlines do.
  */
 export class SnapshotProvider implements CompanyDataProvider {
   readonly name: string;
@@ -50,7 +51,6 @@ export class SnapshotProvider implements CompanyDataProvider {
   readonly role: ProviderRole;
   /** The time of the source plus the time to read a snapshot after it. */
   readonly timeoutMs: number;
-  private readonly sourceTimeoutMs: number;
   private readonly logger = new Logger(SnapshotProvider.name);
   private readonly states = new Map<string, CodeState>();
   /**
@@ -69,9 +69,10 @@ export class SnapshotProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
-    this.sourceTimeoutMs = provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
     this.timeoutMs =
-      this.sourceTimeoutMs + SNAPSHOT_READ_TIMEOUT_MS + DEADLINE_SLACK_MS;
+      (provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS) +
+      SNAPSHOT_READ_TIMEOUT_MS +
+      DEADLINE_SLACK_MS;
   }
 
   async fetch(
@@ -95,29 +96,13 @@ export class SnapshotProvider implements CompanyDataProvider {
     }
   }
 
-  /** The call to the source, with its own timeout; never rejects. */
+  /** The call to the source; never rejects. */
   private async ask(
     code: string,
     options: FetchOptions,
   ): Promise<ProviderResponse> {
-    const controller = new AbortController();
-    const signal = options.signal
-      ? AbortSignal.any([options.signal, controller.signal])
-      : controller.signal;
-
     try {
-      return await within(
-        this.sourceTimeoutMs,
-        this.provider.fetch(code, { ...options, signal }),
-        () => {
-          controller.abort();
-          return {
-            status: 'failed',
-            errorClass: 'transient',
-            reason: 'timeout',
-          } satisfies ProviderFailure;
-        },
-      );
+      return await this.provider.fetch(code, options);
     } catch (error) {
       // A rejection is a bug in the provider (D-22).
       this.logger.error(`Provider "${this.name}" rejected`, error);

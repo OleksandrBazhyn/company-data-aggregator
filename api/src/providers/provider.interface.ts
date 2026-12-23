@@ -66,7 +66,10 @@ export type ProviderResponse =
   | ProviderFailure;
 
 export interface FetchOptions {
-  /** Carries the deadline and cancellation of one call. */
+  /**
+   * Carries the deadline and cancellation of one call. A source must stop its
+   * work on abort, or a retry runs next to the attempt given up on.
+   */
   signal?: AbortSignal;
   /** Ask the source even if a fresh answer is cached. */
   refresh?: boolean;
