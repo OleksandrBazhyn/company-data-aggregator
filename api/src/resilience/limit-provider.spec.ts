@@ -67,6 +67,8 @@ describe('LimitProvider', () => {
   let warned: jest.Spied<Logger['warn']>;
 
   beforeEach(() => {
+    // No queue timer outlives its test; `settle` needs the real `setImmediate`.
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask'] });
     warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
   });
   afterEach(() => {
@@ -184,6 +186,48 @@ describe('LimitProvider', () => {
     expect(asked()).toEqual(['1', '3']);
   });
 
+  it.each([
+    ['the default timeout', undefined, DEFAULT_PROVIDER_TIMEOUT_MS / 2],
+    ['the timeout of the source', 30_000, 15_000],
+  ])(
+    'lets a call wait no longer than half %s',
+    async (_, timeoutMs, waitMs) => {
+      const { provider, open, asked } = setup({ concurrency: 1, timeoutMs });
+      void provider.fetch('1');
+      const sent: boolean[] = [];
+      const left = watch(
+        provider.fetch('2', { onSent: (value) => sent.push(value) }),
+      );
+
+      await jest.advanceTimersByTimeAsync(waitMs - 1);
+      expect(left.response).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(left.response).toEqual(timedOut);
+      expect(sent).toEqual([false]);
+      expect(warned.mock.calls).toEqual([
+        ['A call to "demo" gave up in the queue, the source was not asked'],
+      ]);
+      expect(jest.getTimerCount()).toBe(0);
+      open[0]!.resolve(found);
+      await settle();
+      expect(asked()).toEqual(['1']);
+    },
+  );
+
+  it('keeps no timer for a call that got its slot in time', async () => {
+    const { provider, open, asked } = setup({ concurrency: 1 });
+    void provider.fetch('1');
+    void provider.fetch('2');
+    await jest.advanceTimersByTimeAsync(DEFAULT_PROVIDER_TIMEOUT_MS / 2 - 1);
+
+    open[0]!.resolve(found);
+    await settle();
+
+    expect(asked()).toEqual(['1', '2']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('stays silent when a call that had waited is aborted later', async () => {
     const { provider, open, asked } = setup({ concurrency: 1 });
     const caller = new AbortController();
@@ -274,13 +318,13 @@ describe('LimitProvider', () => {
         String(message).startsWith('Retrying'),
       );
 
-    it('counts the wait in the timeout of an attempt', async () => {
+    it('ends the wait of an attempt at half of its timeout', async () => {
       const { provider, retried, asked } = retrying();
       // Ignores the signal, so the only slot is never freed.
       void provider.fetch('1');
       const waiting = watch(retried.fetch('2'));
 
-      await jest.advanceTimersByTimeAsync(DEFAULT_PROVIDER_TIMEOUT_MS);
+      await jest.advanceTimersByTimeAsync(DEFAULT_PROVIDER_TIMEOUT_MS / 2);
 
       expect(waiting.response).toEqual(timedOut);
       expect(asked()).toEqual(['1']);
@@ -291,6 +335,8 @@ describe('LimitProvider', () => {
     it('does not repeat a call refused by a full queue', async () => {
       const { provider, retried } = retrying();
       for (let i = 0; i <= MAX_QUEUED_CALLS; i += 1) void provider.fetch('1');
+      // One for each call that waits.
+      const waiting = jest.getTimerCount();
 
       const refused = watch(retried.fetch('2'));
       await jest.advanceTimersByTimeAsync(0);
@@ -298,12 +344,12 @@ describe('LimitProvider', () => {
       expect(refused.response).toEqual(timedOut);
       expect(retries()).toEqual([]);
       expect(warned).toHaveBeenCalledTimes(1);
-      expect(jest.getTimerCount()).toBe(0);
+      expect(jest.getTimerCount()).toBe(waiting);
     });
 
     it.each([
       ['refused by a full queue', MAX_QUEUED_CALLS, 0],
-      ['that waited out its time', 0, DEFAULT_PROVIDER_TIMEOUT_MS],
+      ['that waited out its time', 0, DEFAULT_PROVIDER_TIMEOUT_MS / 2],
     ])('gives the first failure for a retry %s', async (_, waiting, waitMs) => {
       const { provider, retried, open, asked } = retrying();
       const answer = watch(retried.fetch('1'));

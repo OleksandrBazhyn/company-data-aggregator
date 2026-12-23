@@ -27,10 +27,14 @@ const providerSnapshot = {
 async function load(
   providers: string,
   fault?: string,
+  breaker: { BREAKER_FAILURES?: string; BREAKER_PAUSE_SEC?: string } = {},
 ): Promise<CompanyDataProvider[]> {
   process.env['PROVIDERS'] = providers;
   if (fault === undefined) delete process.env['MOCK_FAULT'];
   else process.env['MOCK_FAULT'] = fault;
+  delete process.env['BREAKER_FAILURES'];
+  delete process.env['BREAKER_PAUSE_SEC'];
+  Object.assign(process.env, breaker);
   process.env['DATABASE_URL'] = 'postgresql://u:p@localhost:5432/db';
 
   const moduleRef = await Test.createTestingModule({
@@ -56,6 +60,8 @@ describe('ProvidersModule', () => {
     PROVIDERS: process.env['PROVIDERS'],
     DATABASE_URL: process.env['DATABASE_URL'],
     MOCK_FAULT: process.env['MOCK_FAULT'],
+    BREAKER_FAILURES: process.env['BREAKER_FAILURES'],
+    BREAKER_PAUSE_SEC: process.env['BREAKER_PAUSE_SEC'],
   };
   // Assigning `undefined` to process.env stores the string "undefined".
   afterEach(() => {
@@ -126,6 +132,49 @@ describe('ProvidersModule', () => {
 
       await expect(answers).resolves.toEqual([down, down]);
       expect(source).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['the defaults', {}, 5, 60],
+      ['its settings', { BREAKER_FAILURES: '2', BREAKER_PAUSE_SEC: '7' }, 2, 7],
+    ])(
+      'opens the breaker of a source by %s',
+      async (_, settings, failures, pauseSec) => {
+        const forbidden = httpFailure(403);
+        source.mockResolvedValue(forbidden);
+        const [mock] = await load('mock', undefined, settings);
+
+        for (let i = 0; i < failures; i += 1) await mock!.fetch('12345678');
+        // Another company: the breaker belongs to the source.
+        await expect(mock!.fetch('87654321')).resolves.toEqual(forbidden);
+        jest.advanceTimersByTime(pauseSec * 1000 - 1);
+        await mock!.fetch('12345678');
+        expect(source).toHaveBeenCalledTimes(failures);
+
+        source.mockResolvedValue(response);
+        jest.advanceTimersByTime(1);
+        await expect(mock!.fetch('12345678')).resolves.toEqual(response);
+        expect(source).toHaveBeenCalledTimes(failures + 1);
+      },
+    );
+
+    it('opens after three lookups in a row of the unreachable demo code', async () => {
+      source.mockRestore();
+      const [mock] = await load('mock');
+      async function lookup(code: string) {
+        const answer = mock!.fetch(code);
+        await jest.advanceTimersByTimeAsync(2 * 500 + RETRY_BASE_DELAY_MS);
+        return answer;
+      }
+      const unreachable = { errorClass: 'transient', reason: 'network' };
+
+      for (let i = 0; i < 3; i += 1) await lookup('99999999');
+
+      await expect(lookup('12345678')).resolves.toMatchObject(unreachable);
+      jest.advanceTimersByTime(60_000);
+      await expect(lookup('12345678')).resolves.toMatchObject({
+        status: 'found',
+      });
     });
 
     it('keeps the calls over the limit of a source away from it', async () => {

@@ -14,14 +14,15 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Every failure is classified (`transient`, `blocked`, `bad_content`, `our_fault`), which decides what is retried and when old data may stand in; alerts will build on it | [`http-failure.spec.ts`](api/src/providers/http-failure.spec.ts) |
 | Each source has its own timeout per attempt; a hung source is cut off and the other answers are still returned | [`retry-provider.spec.ts`](api/src/resilience/retry-provider.spec.ts), [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts) |
 | A `transient` failure, a timeout included, is retried once after a random pause of up to 200 ms; other failures are not | [`retry-provider.spec.ts`](api/src/resilience/retry-provider.spec.ts) |
-| At most 4 calls run against a source at once, or as many as it declares; up to 100 more wait in order, within the timeout of an attempt | [`limit-provider.spec.ts`](api/src/resilience/limit-provider.spec.ts) |
+| At most 4 calls run against a source at once, or as many as it declares; up to 100 more wait in order, each for at most half the timeout of an attempt | [`limit-provider.spec.ts`](api/src/resilience/limit-provider.spec.ts) |
+| A source that fails 5 times in a row is not called for 60 s, then gets one trial call; `our_fault` is not counted (both numbers are settings) | [`breaker-provider.spec.ts`](api/src/resilience/breaker-provider.spec.ts), [break a source](#break-a-source) |
 | The last complete answer is kept in Postgres and, marked `stale` with its retrieval time, stands in for a failing source, also after a restart; not for `our_fault` | [`snapshot-provider.spec.ts`](api/src/resilience/snapshot-provider.spec.ts), [`snapshots.e2e-spec.ts`](api/test/snapshots.e2e-spec.ts), [break a source](#break-a-source) |
 | Answers are cached while fresh, `not_found` included; failures and partial answers never are | [`cached-provider.spec.ts`](api/src/resilience/cached-provider.spec.ts), [try it](#try-it) |
 | Identical parallel requests make one call to a source, and a client giving up does not cancel it | [`single-flight-provider.spec.ts`](api/src/resilience/single-flight-provider.spec.ts) |
 | JSON logs with a request id; secrets, tax numbers, phones and emails are masked on the finished line | [`logging.spec.ts`](api/src/logging/logging.spec.ts), [`mask.spec.ts`](api/src/logging/mask.spec.ts) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** circuit breaker, an overall deadline for a request, webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. An answer from the cache is not yet marked as such and carries no retrieval time. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** an overall deadline for a request, webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. An answer from the cache is not yet marked as such and carries no retrieval time. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -44,6 +45,8 @@ curl -i http://localhost:3000/companies/99999999                # 502: the sourc
 curl -i "http://localhost:3000/companies/12345678?refresh=true" # skips the cache
 ```
 
+Three requests in a row for `99999999` also open the mock's circuit breaker: for 60 s every code that is not in the cache fails the same way (`502`, or old data marked `stale`).
+
 The mock takes 200–500 ms to answer. Ask for the same company twice and the second answer comes from the cache in a few milliseconds; `responseTime` in the log shows it.
 
 ### Break a source
@@ -63,7 +66,7 @@ curl -i http://localhost:3000/companies/12345678
 | `empty`           | returns 200 without the expected data         |
 | `expired_session` | returns 200 with a login page instead of data |
 
-With the mock as the only source, a company it has answered for in the last 24 hours comes back as `200` with `"stale": true`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice; with `slow` both attempts time out, so the answer takes about 10 s.
+With the mock as the only source, a company it has answered for in the last 24 hours comes back as `200` with `"stale": true`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice; with `slow` both attempts time out, so the answer takes about 10 s. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
 
 ## Development
 
