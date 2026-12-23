@@ -84,6 +84,8 @@ export interface CompanyDataProvider {
   readonly role: ProviderRole;
   /** Sources with a login may need far more than the default (D-12). */
   readonly timeoutMs?: number;
+  /** How many calls may run at once, at least 1; the rest wait in a queue. */
+  readonly concurrency?: number;
   /** `code` is an EDRPOU or a FOP tax number, already validated by the caller. */
   fetch(code: string, options?: FetchOptions): Promise<ProviderResponse>;
 }

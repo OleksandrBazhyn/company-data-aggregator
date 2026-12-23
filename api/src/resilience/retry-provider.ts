@@ -7,6 +7,13 @@ import {
   type ProviderResponse,
   type ProviderRole,
 } from '../providers/provider.interface.js';
+import type { LimitedFetchOptions } from './limit-provider.js';
+
+interface Attempt {
+  response: ProviderResponse;
+  /** `false` if the limit of the source kept the call away from it. */
+  sent: boolean;
+}
 
 /** The longest pause before the second attempt. */
 export const RETRY_BASE_DELAY_MS = 200;
@@ -14,7 +21,8 @@ export const RETRY_BASE_DELAY_MS = 200;
 /**
  * Gives every attempt the timeout of the source and asks once more after a
  * `transient` failure (D-10, D-12). It wraps the source itself, so that the
- * layers above see one call with its final outcome. A rejection is not retried.
+ * layers above see one call with its final outcome. A rejection is not retried,
+ * and neither is a call that never reached the source.
  */
 export class RetryProvider implements CompanyDataProvider {
   readonly name: string;
@@ -43,8 +51,12 @@ export class RetryProvider implements CompanyDataProvider {
     options: FetchOptions = {},
   ): Promise<ProviderResponse> {
     const { signal } = options;
-    const first = await this.attempt(code, options);
-    if (first.status !== 'failed' || first.errorClass !== 'transient') {
+    const { response: first, sent } = await this.attempt(code, options);
+    if (
+      !sent ||
+      first.status !== 'failed' ||
+      first.errorClass !== 'transient'
+    ) {
       return first;
     }
     // Full jitter: callers that failed together do not come back together.
@@ -53,18 +65,23 @@ export class RetryProvider implements CompanyDataProvider {
     this.logger.warn(
       `Retrying "${this.name}" after a transient failure (${first.reason}), attempt 2 of 2`,
     );
-    return this.attempt(code, options);
+    const second = await this.attempt(code, options);
+    // What the source did say is worth more than a refusal by the queue.
+    return second.sent ? second.response : first;
   }
 
-  private async attempt(
-    code: string,
-    options: FetchOptions,
-  ): Promise<ProviderResponse> {
+  private async attempt(code: string, options: FetchOptions): Promise<Attempt> {
     const controller = new AbortController();
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal;
     let timer: NodeJS.Timeout | undefined;
+    let sent = true;
+    const attemptOptions: LimitedFetchOptions = {
+      ...options,
+      signal,
+      onSent: (value) => (sent = value),
+    };
     // The signal only asks the source to stop, so the race enforces the timeout.
     const deadline = new Promise<ProviderResponse>((resolve) => {
       timer = setTimeout(() => {
@@ -78,10 +95,11 @@ export class RetryProvider implements CompanyDataProvider {
     });
 
     try {
-      return await Promise.race([
-        this.provider.fetch(code, { ...options, signal }),
+      const response = await Promise.race([
+        this.provider.fetch(code, attemptOptions),
         deadline,
       ]);
+      return { response, sent };
     } finally {
       clearTimeout(timer);
     }
