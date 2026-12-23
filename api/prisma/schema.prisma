@@ -157,3 +157,13 @@ model VatInfo {
   @@id([source, edrpou])
   @@index([edrpou])
 }
+
+// The last complete answer of a source for a code, served while the source fails.
+model ProviderSnapshot {
+  provider  String
+  code      String
+  data      Json
+  fetchedAt DateTime
+
+  @@id([provider, code])
+}

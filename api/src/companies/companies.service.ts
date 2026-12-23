@@ -31,6 +31,10 @@ type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
 export interface SourceState {
   status: ProviderResponse['status'];
   unavailable?: readonly DataCategory[];
+  /** The data is old: the source failed, see `errorClass` and `error`. */
+  stale?: true;
+  /** Given for stale data only. */
+  fetchedAt?: string;
   errorClass?: ProviderErrorClass;
   error?: ProviderFailureReason;
 }
@@ -71,9 +75,13 @@ export class CompaniesService {
     const sources = Object.fromEntries(
       answers.map(({ name, response }) => [name, toSourceState(response)]),
     );
-    const found = answers.flatMap(({ response }) =>
-      response.status === 'found' ? [response.data] : [],
-    );
+    const found = answers
+      .flatMap(({ response }) =>
+        response.status === 'found' ? [response] : [],
+      )
+      // Live data first: it wins where only one value can be shown.
+      .sort((a, b) => Number(Boolean(a.stale)) - Number(Boolean(b.stale)))
+      .map(({ data }) => data);
 
     if (found.length === 0) {
       // Only a unanimous "not found" proves that there is no such company.
@@ -172,6 +180,15 @@ function toSourceState(response: ProviderResponse): SourceState {
         error: response.reason,
       };
     case 'found':
+      if (response.stale) {
+        return {
+          status: 'found',
+          stale: true,
+          fetchedAt: response.fetchedAt,
+          errorClass: response.stale.errorClass,
+          error: response.stale.reason,
+        };
+      }
       return response.unavailable
         ? { status: 'found', unavailable: response.unavailable }
         : { status: 'found' };

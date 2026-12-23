@@ -74,10 +74,12 @@ export class CachedProvider implements CompanyDataProvider {
   }
 }
 
-/** A failure or a partial answer must not stick (invariant 3). */
+/** A failure, a partial or a stale answer must not stick (invariant 3). */
 function isCacheable(response: ProviderResponse): response is CachedResponse {
   return (
     response.status === 'not_found' ||
-    (response.status === 'found' && !response.unavailable?.length)
+    (response.status === 'found' &&
+      !response.unavailable?.length &&
+      !response.stale)
   );
 }

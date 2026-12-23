@@ -54,6 +54,11 @@ export type ProviderResponse =
       fetchedAt: string;
       /** Supported categories the source could not answer this time. */
       unavailable?: readonly DataCategory[];
+      /**
+       * Set when the data is a snapshot of an earlier answer, because the source
+       * failed this time; `fetchedAt` is then the time of that answer.
+       */
+      stale?: Pick<ProviderFailure, 'errorClass' | 'reason'>;
     }
   | { status: 'not_found'; fetchedAt: string }
   /** The source answered, but it is impossible to tell either way. */

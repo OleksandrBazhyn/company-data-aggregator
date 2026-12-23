@@ -10,6 +10,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { parseEnv } from '../config/env.js';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { MockProvider } from '../providers/mock.provider.js';
 import { CompaniesController } from './companies.controller.js';
 import { CompaniesModule } from './companies.module.js';
@@ -141,9 +143,16 @@ describe('GET /companies/:edrpou with the cache', () => {
               PROVIDERS: 'mock',
             }),
         }),
+        PrismaModule,
         CompaniesModule,
       ],
-    }).compile();
+    })
+      .overrideProvider(PrismaService)
+      // No database in unit tests: saving a snapshot does nothing.
+      .useValue({
+        providerSnapshot: { upsert: () => Promise.resolve() },
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     await app.init();

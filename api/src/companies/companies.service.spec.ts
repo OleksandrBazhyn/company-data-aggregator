@@ -254,6 +254,40 @@ describe('CompaniesService.lookup', () => {
       });
     });
 
+    it('marks stale data with its time and the failure behind it', async () => {
+      const result = await lookup(
+        fake('a', {
+          status: 'found',
+          data: { name },
+          fetchedAt,
+          stale: { errorClass: 'blocked', reason: 'auth' },
+        }),
+      );
+
+      expect(result.name).toBe(name);
+      expect(result.sources['a']).toEqual({
+        status: 'found',
+        stale: true,
+        fetchedAt,
+        errorClass: 'blocked',
+        error: 'auth',
+      });
+    });
+
+    it('prefers live data to stale data for the name and VAT', async () => {
+      const result = await lookup(
+        fake('old', {
+          status: 'found',
+          data: { name: 'Old', vat: { isPayer: false } },
+          fetchedAt,
+          stale: { errorClass: 'transient', reason: 'http' },
+        }),
+        fake('live', found({ name, vat: { isPayer: true } })),
+      );
+
+      expect(result).toMatchObject({ name, vat: { isPayer: true } });
+    });
+
     it('takes the name from the source that knows it', async () => {
       const result = await lookup(
         fake('a', found({})),

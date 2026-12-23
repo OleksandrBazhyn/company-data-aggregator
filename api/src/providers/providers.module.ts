@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import {
   type CacheEntry,
   CachedProvider,
 } from '../resilience/cached-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
+import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
 import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
+import { SnapshotProvider } from '../resilience/snapshot-provider.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
@@ -27,9 +30,11 @@ const AVAILABLE = new Map<string, ProviderFactory>([
 
 function createProviders(
   config: ConfigService<Env, true>,
+  prisma: PrismaService,
 ): CompanyDataProvider[] {
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
+  const snapshots = new PrismaSnapshotStore(prisma);
 
   return [...names].map((name) => {
     const create = AVAILABLE.get(name);
@@ -39,7 +44,8 @@ function createProviders(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
-    return new SingleFlightProvider(new CachedProvider(create(config), cache));
+    const source = new SnapshotProvider(create(config), snapshots);
+    return new SingleFlightProvider(new CachedProvider(source, cache));
   });
 }
 
@@ -47,7 +53,7 @@ function createProviders(
   providers: [
     {
       provide: COMPANY_PROVIDERS,
-      inject: [ConfigService],
+      inject: [ConfigService, PrismaService],
       useFactory: createProviders,
     },
   ],

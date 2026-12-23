@@ -1,0 +1,295 @@
+import { Logger } from '@nestjs/common';
+import {
+  type CompanyDataProvider,
+  type DataCategory,
+  DEFAULT_PROVIDER_TIMEOUT_MS,
+  type FetchOptions,
+  type ProviderFailure,
+  type ProviderResponse,
+  type ProviderRole,
+} from '../providers/provider.interface.js';
+import type { Snapshot, SnapshotStore } from './snapshot-store.js';
+
+/** A sleeping database needs several seconds to wake up (D-19). */
+export const SNAPSHOT_READ_TIMEOUT_MS = 4500;
+
+/** Part of the read time: after it the snapshot is read despite the write. */
+export const SNAPSHOT_WRITE_WAIT_MS = 1000;
+
+/** How many failed or unfinished deletes are remembered. */
+export const MAX_FORGOTTEN = 10_000;
+
+/** Keeps the deadlines of the outer layers behind the end of a slow read. */
+const DEADLINE_SLACK_MS = 500;
+
+interface CodeState {
+  /** Calls and writes that still need this entry. */
+  users: number;
+  /** The latest started call whose answer was queued for the store. */
+  written: number;
+  /** Settles when the queue is empty; never rejects. */
+  writing?: Promise<void>;
+  /** The write waiting behind the running one; a newer one replaces it. */
+  next?: Write;
+}
+
+interface Write {
+  call: number;
+  run: () => Promise<void>;
+}
+
+/**
+ * Remembers the last complete answer of a source and gives it, marked as stale,
+ * when the source fails (D-3, D-10, D-11). It wraps the source itself, so that
+ * it sees the timeout of the source before the outer deadlines do.
+ */
+export class SnapshotProvider implements CompanyDataProvider {
+  readonly name: string;
+  readonly categories: readonly DataCategory[];
+  readonly ttl: CompanyDataProvider['ttl'];
+  readonly role: ProviderRole;
+  /** The time of the source plus the time to read a snapshot after it. */
+  readonly timeoutMs: number;
+  private readonly sourceTimeoutMs: number;
+  private readonly logger = new Logger(SnapshotProvider.name);
+  private readonly states = new Map<string, CodeState>();
+  /**
+   * Companies the source no longer has while their snapshot may still be stored,
+   * by the call that learned it. A restart loses this.
+   */
+  private readonly forgotten = new Map<string, number>();
+  private calls = 0;
+
+  constructor(
+    private readonly provider: CompanyDataProvider,
+    private readonly store: SnapshotStore,
+    private readonly now: () => Date = () => new Date(),
+  ) {
+    this.name = provider.name;
+    this.categories = provider.categories;
+    this.ttl = provider.ttl;
+    this.role = provider.role;
+    this.sourceTimeoutMs = provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+    this.timeoutMs =
+      this.sourceTimeoutMs + SNAPSHOT_READ_TIMEOUT_MS + DEADLINE_SLACK_MS;
+  }
+
+  async fetch(
+    code: string,
+    options: FetchOptions = {},
+  ): Promise<ProviderResponse> {
+    const state = this.states.get(code) ?? { users: 0, written: 0 };
+    this.states.set(code, state);
+    state.users += 1;
+    const call = ++this.calls;
+
+    try {
+      const response = await this.ask(code, options);
+      if (response.status === 'failed') {
+        return await this.fallBack(code, response, state);
+      }
+      this.remember(code, response, state, call);
+      return response;
+    } finally {
+      this.release(code, state);
+    }
+  }
+
+  /** The call to the source, with its own timeout; never rejects. */
+  private async ask(
+    code: string,
+    options: FetchOptions,
+  ): Promise<ProviderResponse> {
+    const controller = new AbortController();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+
+    try {
+      return await within(
+        this.sourceTimeoutMs,
+        this.provider.fetch(code, { ...options, signal }),
+        () => {
+          controller.abort();
+          return {
+            status: 'failed',
+            errorClass: 'transient',
+            reason: 'timeout',
+          } satisfies ProviderFailure;
+        },
+      );
+    } catch (error) {
+      // A rejection is a bug in the provider (D-22).
+      this.logger.error(`Provider "${this.name}" rejected`, error);
+      return { status: 'failed', errorClass: 'bad_content', reason: 'parse' };
+    }
+  }
+
+  /**
+   * Stores a complete answer and drops what a proven absence outdates. Does not
+   * wait for the database: a slow write must not delay a live answer.
+   */
+  private remember(
+    code: string,
+    response: ProviderResponse,
+    state: CodeState,
+    call: number,
+  ): void {
+    let run: () => Promise<void>;
+    if (response.status === 'not_found') {
+      run = () => this.store.delete(this.name, code);
+    } else if (response.status === 'found' && !response.unavailable?.length) {
+      const snapshot = {
+        // A copy: the consumer gets the answer before the write is over.
+        data: structuredClone(response.data),
+        fetchedAt: response.fetchedAt,
+      };
+      run = () => this.store.save(this.name, code, snapshot);
+    } else {
+      return;
+    }
+    // A slow call must not undo the answer of one that started after it.
+    if (call < state.written) return;
+
+    state.written = call;
+    if (response.status === 'not_found') this.forget(code, call);
+    this.enqueue(code, state, { call, run });
+  }
+
+  private forget(code: string, call: number): void {
+    this.forgotten.delete(code);
+    this.forgotten.set(code, call);
+    if (this.forgotten.size > MAX_FORGOTTEN) {
+      this.forgotten.delete(this.forgotten.keys().next().value!);
+    }
+  }
+
+  private enqueue(code: string, state: CodeState, write: Write): void {
+    state.next = write;
+    if (state.writing) return;
+    state.users += 1;
+    state.writing = this.drain(code, state);
+  }
+
+  /**
+   * One write at a time per code, so that a hung one cannot land after a newer
+   * one: the newer one has not been sent yet.
+   */
+  private async drain(code: string, state: CodeState): Promise<void> {
+    while (state.next) {
+      const { call, run } = state.next;
+      state.next = undefined;
+      try {
+        await run();
+        // Whatever this call stored is at least as new as the absence.
+        if ((this.forgotten.get(code) ?? Infinity) <= call) {
+          this.forgotten.delete(code);
+        }
+      } catch (error) {
+        this.report('write', error);
+      }
+    }
+    state.writing = undefined;
+    this.release(code, state);
+  }
+
+  private release(code: string, state: CodeState): void {
+    state.users -= 1;
+    if (state.users === 0) this.states.delete(code);
+  }
+
+  /** The failure itself, unless a snapshot may stand in for it (D-10). */
+  private async fallBack(
+    code: string,
+    failure: ProviderFailure,
+    state: CodeState,
+  ): Promise<ProviderResponse> {
+    if (failure.errorClass === 'our_fault') return failure;
+
+    let snapshot: Snapshot | undefined;
+    try {
+      snapshot = await within(
+        SNAPSHOT_READ_TIMEOUT_MS,
+        this.load(code, state),
+        () => {
+          throw Object.assign(new Error(), { name: 'SnapshotReadTimeout' });
+        },
+      );
+    } catch (error) {
+      this.report('read', error);
+      return failure;
+    }
+
+    // Only here, while this call still holds the state of the code: a read that
+    // outlived its deadline must not write anything.
+    const absentSince = this.forgotten.get(code);
+    if (absentSince !== undefined) {
+      if (!state.writing) {
+        this.enqueue(code, state, {
+          call: absentSince,
+          run: () => this.store.delete(this.name, code),
+        });
+      }
+      return failure;
+    }
+
+    if (!snapshot) return failure;
+    const age = this.now().getTime() - Date.parse(snapshot.fetchedAt);
+    if (age > this.ttl.staleSec * 1000) return failure;
+
+    return {
+      status: 'found',
+      data: snapshot.data,
+      fetchedAt: snapshot.fetchedAt,
+      stale: { errorClass: failure.errorClass, reason: failure.reason },
+    };
+  }
+
+  /**
+   * Lets a write finish first, but does not depend on it. Only reads: it may go
+   * on after the caller has stopped waiting.
+   */
+  private async load(
+    code: string,
+    state: CodeState,
+  ): Promise<Snapshot | undefined> {
+    if (state.writing) {
+      await within(SNAPSHOT_WRITE_WAIT_MS, state.writing, () => undefined);
+    }
+    // A delete may finish while the query, which still sees the row, is running.
+    const absent = this.forgotten.has(code);
+    const snapshot = await this.store.load(this.name, code);
+    return absent ? undefined : snapshot;
+  }
+
+  /** Without the message: a database error may quote the data it was given. */
+  private report(operation: 'read' | 'write', error: unknown): void {
+    const { name, code } = error as { name?: string; code?: string };
+    this.logger.error(
+      `Snapshot ${operation} failed for "${this.name}": ${code ?? name}`,
+    );
+  }
+}
+
+/** The result of `work`, or of `expire` if `work` takes longer than `ms`. */
+async function within<T>(
+  ms: number,
+  work: Promise<T>,
+  expire: () => T,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        resolve(expire());
+      } catch (error) {
+        reject(error as Error);
+      }
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
