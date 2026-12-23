@@ -22,6 +22,7 @@ const settle = () => jest.advanceTimersByTimeAsync(0);
 
 function setup() {
   let time = START;
+  let ids = 0;
   const store = {
     load: jest.fn<SourceStateStore['load']>().mockResolvedValue([]),
     save: jest.fn<SourceStateStore['save']>().mockResolvedValue(undefined),
@@ -30,6 +31,7 @@ function setup() {
     store,
     { recoverySuccesses: 3, recoveryQuietMs: QUIET_MS, degradedPartials: 3 },
     () => new Date(time),
+    () => `event-${(ids += 1)}`,
   );
   service.register('demo');
   return {
@@ -71,8 +73,10 @@ describe('SourceStateService', () => {
           state: 'auth_failed',
           lastSuccessAt: null,
           lastFailureAt: new Date(START),
+          unhealthySince: new Date(START),
         },
         {
+          id: 'event-1',
           from: 'healthy',
           to: 'auth_failed',
           errorClass: 'blocked',
@@ -80,6 +84,7 @@ describe('SourceStateService', () => {
           failures: 1,
           at: new Date(START),
           lastSuccessAt: null,
+          unhealthySince: new Date(START),
         },
       ],
       // The later failure changes no state, only the time of the last one.
@@ -89,6 +94,7 @@ describe('SourceStateService', () => {
           state: 'auth_failed',
           lastSuccessAt: null,
           lastFailureAt: new Date(START + 1000),
+          unhealthySince: new Date(START),
         },
         undefined,
       ],
@@ -114,6 +120,7 @@ describe('SourceStateService', () => {
           state: 'healthy',
           lastSuccessAt: new Date(START),
           lastFailureAt: null,
+          unhealthySince: null,
         },
       ],
     ]);
@@ -194,6 +201,7 @@ describe('SourceStateService', () => {
         state: 'down',
         lastSuccessAt: new Date(START),
         lastFailureAt: null,
+        unhealthySince: null,
       },
     ]);
     await service.onModuleInit();
@@ -229,7 +237,13 @@ describe('SourceStateService', () => {
     const { service, store, call } = setup();
     const lastSuccessAt = new Date(START - 3600_000);
     store.load.mockResolvedValue([
-      { source: 'demo', state: 'down', lastSuccessAt, lastFailureAt: null },
+      {
+        source: 'demo',
+        state: 'down',
+        lastSuccessAt,
+        lastFailureAt: null,
+        unhealthySince: lastSuccessAt,
+      },
     ]);
 
     await service.onModuleInit();
@@ -240,7 +254,11 @@ describe('SourceStateService', () => {
     await settle();
     expect(store.save).toHaveBeenLastCalledWith(
       expect.objectContaining({ state: 'healthy' }),
-      expect.objectContaining({ from: 'down', to: 'healthy' }),
+      expect.objectContaining({
+        from: 'down',
+        to: 'healthy',
+        unhealthySince: lastSuccessAt,
+      }),
     );
   });
 
@@ -289,12 +307,105 @@ describe('SourceStateService', () => {
     );
   });
 
+  describe('after a change that could not be written', () => {
+    const lost = () => Object.assign(new Error(), { code: 'P1001' });
+    const written = (store: ReturnType<typeof setup>['store']) =>
+      store.save.mock.calls.map(([row, change]) => [row.state, change?.id]);
+
+    it('writes it again, as it was, before anything later', async () => {
+      const { store, call, pass } = setup();
+      store.save.mockRejectedValueOnce(lost());
+      call(forbidden);
+      await settle();
+
+      pass(1000);
+      call(forbidden);
+      await settle();
+
+      expect(written(store)).toEqual([
+        ['auth_failed', 'event-1'],
+        ['auth_failed', 'event-1'],
+        ['auth_failed', undefined],
+      ]);
+      expect(store.save.mock.calls[1]).toEqual(store.save.mock.calls[0]);
+    });
+
+    it('lets no write of the state overtake it', async () => {
+      const { store, call, pass } = setup();
+      store.save.mockRejectedValue(lost());
+      call(forbidden);
+      await settle();
+
+      pass(1000);
+      call(forbidden);
+      await settle();
+
+      expect(written(store)).toEqual([
+        ['auth_failed', 'event-1'],
+        ['auth_failed', 'event-1'],
+      ]);
+    });
+
+    it('keeps the order of several changes', async () => {
+      const { service, store, call } = setup();
+      store.save.mockRejectedValue(lost());
+      service.onOpen('demo', httpFailure(503));
+      await settle();
+      call(forbidden);
+      await settle();
+
+      store.save.mockResolvedValue(undefined);
+      store.save.mockClear();
+      call(forbidden);
+      await settle();
+
+      expect(written(store)).toEqual([
+        ['down', 'event-1'],
+        ['auth_failed', 'event-2'],
+        ['auth_failed', undefined],
+      ]);
+    });
+
+    it('tries once more on shutdown', async () => {
+      const { service, store, call } = setup();
+      store.save.mockRejectedValueOnce(lost());
+      call(forbidden);
+      await settle();
+
+      await service.onApplicationShutdown();
+
+      expect(written(store)).toEqual([
+        ['auth_failed', 'event-1'],
+        ['auth_failed', 'event-1'],
+      ]);
+    });
+
+    it.each(['load', 'save'] as const)(
+      'stops all the same when the %s still fails, and says what is lost',
+      async (operation) => {
+        const { service, store, call } = setup();
+        store[operation].mockRejectedValue(lost());
+        call(forbidden);
+        await settle();
+        store[operation].mockClear();
+
+        await service.onApplicationShutdown();
+
+        expect(store[operation]).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenLastCalledWith(
+          'Changes of state not stored for "demo": 1',
+        );
+      },
+    );
+  });
+
   describe('after a failed read at the start', () => {
     const stored = (state: 'down' | 'degraded' | 'healthy') => ({
       source: 'demo',
       state,
       lastSuccessAt: new Date(START - 1000),
       lastFailureAt: new Date(START - 1000),
+      unhealthySince: state === 'healthy' ? null : new Date(START - 5000),
     });
 
     async function unread(state: 'down' | 'degraded' | 'healthy') {
@@ -319,6 +430,7 @@ describe('SourceStateService', () => {
             state: 'down',
             lastSuccessAt: new Date(START),
             lastFailureAt: new Date(START - 1000),
+            unhealthySince: new Date(START - 5000),
           },
           undefined,
         ],
@@ -337,18 +449,45 @@ describe('SourceStateService', () => {
       expect(store.save).not.toHaveBeenCalled();
     });
 
-    it('records its own change even then', async () => {
-      const { store, call } = await unread('down');
+    it('holds its own change until the stored state is read', async () => {
+      const { store, call, pass } = await unread('healthy');
       store.load.mockRejectedValue(new TypeError('asleep'));
 
       call(forbidden);
       await settle();
+      expect(store.save).not.toHaveBeenCalled();
 
-      expect(store.save.mock.calls).toEqual([
-        [
-          expect.objectContaining({ state: 'auth_failed' }),
-          expect.objectContaining({ from: 'healthy', to: 'auth_failed' }),
-        ],
+      store.load.mockResolvedValue([stored('healthy')]);
+      pass(1000);
+      call(forbidden);
+      await settle();
+
+      expect(
+        store.save.mock.calls.map(([row, change]) => [row.state, change?.id]),
+      ).toEqual([
+        ['auth_failed', 'event-1'],
+        ['auth_failed', undefined],
+      ]);
+    });
+
+    it('announces no second time what was stored but could not be read', async () => {
+      const { service, store, call } = await unread('down');
+      store.load.mockRejectedValueOnce(new TypeError('asleep'));
+
+      service.onOpen('demo', httpFailure(503));
+      await settle();
+      call(forbidden);
+      await settle();
+
+      expect(
+        store.save.mock.calls.map(([row, change]) => [
+          row.state,
+          change?.from,
+          row.unhealthySince,
+        ]),
+      ).toEqual([
+        ['down', undefined, new Date(START - 5000)],
+        ['auth_failed', 'down', new Date(START - 5000)],
       ]);
     });
 
@@ -377,6 +516,7 @@ describe('SourceStateService', () => {
             state: 'auth_failed',
             lastSuccessAt: before,
             lastFailureAt: new Date(START),
+            unhealthySince: new Date(START),
           },
           expect.objectContaining({ from: 'healthy', lastSuccessAt: before }),
         ],
@@ -396,6 +536,7 @@ describe('SourceStateService', () => {
             state: 'healthy',
             lastSuccessAt: new Date(START),
             lastFailureAt: new Date(START - 1000),
+            unhealthySince: null,
           },
           undefined,
         ],
@@ -420,6 +561,15 @@ describe('SourceStateService', () => {
         ['auth_failed', 'down', 'auth_failed'],
       ]);
       expect(service.state('demo')).toBe('auth_failed');
+      // The trouble began before this process did.
+      expect(
+        store.save.mock.calls.map(([row, change]) => [
+          row.unhealthySince,
+          change?.unhealthySince,
+        ]),
+      ).toEqual(
+        Array(2).fill([new Date(START - 5000), new Date(START - 5000)]),
+      );
     });
   });
 

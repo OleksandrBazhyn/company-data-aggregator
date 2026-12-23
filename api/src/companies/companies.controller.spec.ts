@@ -160,6 +160,7 @@ describe('GET /companies/:edrpou with the cache', () => {
           findMany: () => Promise.resolve([]),
           upsert: () => Promise.resolve(),
         },
+        outboxEvent: { create: () => Promise.resolve() },
       })
       .compile();
 

@@ -41,6 +41,8 @@ export interface SourceHealth {
   lastSuccessAt: Date | null;
   /** Of the latest failed or incomplete answer; a rejected input is neither. */
   lastFailureAt: Date | null;
+  /** Since when the source is not healthy; `null` while it is. */
+  unhealthySince: Date | null;
   successes: number;
   failures: number;
   partials: number;
@@ -56,6 +58,8 @@ export interface Transition {
   failures: number;
   at: Date;
   lastSuccessAt: Date | null;
+  /** When the trouble began which this change is part of, or ends. */
+  unhealthySince: Date | null;
 }
 
 export interface Change {
@@ -67,11 +71,13 @@ export function initialHealth(
   state: SourceState = 'healthy',
   lastSuccessAt: Date | null = null,
   lastFailureAt: Date | null = null,
+  unhealthySince: Date | null = null,
 ): SourceHealth {
   return {
     state,
     lastSuccessAt,
     lastFailureAt,
+    unhealthySince,
     successes: 0,
     failures: 0,
     partials: 0,
@@ -176,33 +182,31 @@ export function afterOpen(
   });
 }
 
+type Cause = Pick<Transition, 'errorClass' | 'reason' | 'failures' | 'at'>;
+
 /**
  * A state only gets worse, in the order of `SOURCE_STATES`, until the source
  * recovers: going back and forth between two bad states would be noise.
  */
-function worsen(
-  health: SourceHealth,
-  to: SourceState,
-  cause: Omit<Transition, 'from' | 'to' | 'lastSuccessAt'>,
-): Change {
+function worsen(health: SourceHealth, to: SourceState, cause: Cause): Change {
   if (!isWorse(to, health.state)) {
     return { health };
   }
   return change(health, to, cause);
 }
 
-function change(
-  health: SourceHealth,
-  to: SourceState,
-  cause: Omit<Transition, 'from' | 'to' | 'lastSuccessAt'>,
-): Change {
+function change(health: SourceHealth, to: SourceState, cause: Cause): Change {
+  const since = health.unhealthySince;
+  const unhealthySince =
+    to === 'healthy' ? null : health.state === 'healthy' ? cause.at : since;
   return {
-    health: { ...health, state: to },
+    health: { ...health, state: to, unhealthySince },
     transition: {
       from: health.state,
       to,
       ...cause,
       lastSuccessAt: health.lastSuccessAt,
+      unhealthySince: to === 'healthy' ? since : unhealthySince,
     },
   };
 }

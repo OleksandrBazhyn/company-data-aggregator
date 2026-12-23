@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { ServiceStart } from '../src/alerts/service-start.js';
 import { SourceStateService } from '../src/alerts/source-state.service.js';
 import { AppModule } from '../src/app.module.js';
 import { type Env, parseEnv } from '../src/config/env.js';
@@ -34,6 +35,8 @@ describe('Origin and deadline (e2e)', () => {
       .useValue({ get: (key: keyof typeof env) => env[key] })
       .overrideProvider(SourceStateService)
       .useFactory(memorySourceState)
+      .overrideProvider(ServiceStart)
+      .useValue({})
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: (line: string) => (output += line) })
       .compile();

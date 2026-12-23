@@ -24,9 +24,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | JSON logs with a request id; secrets, tax numbers, phones and emails are masked on the finished line | [`logging.spec.ts`](api/src/logging/logging.spec.ts), [`mask.spec.ts`](api/src/logging/mask.spec.ts) |
 | `/health/live` needs nothing, `/health/ready` turns red without the database (checked at most once in 30 s); `/metrics` shows requests, calls to each source and their time, cache hits and the breaker state | [`metrics.spec.ts`](api/src/metrics/metrics.spec.ts), [`health.controller.spec.ts`](api/src/health/health.controller.spec.ts), [`app.e2e-spec.ts`](api/test/app.e2e-spec.ts), [try it](#try-it) |
 | Each source is `healthy`, `degraded`, `down` or `auth_failed`; it gets worse at once and is healthy again only after 3 successes in a row and 5 minutes without a failure. The state and the history of changes are kept in Postgres and shown in `/metrics` and the log | [`source-state.spec.ts`](api/src/alerts/source-state.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts), [break a source](#break-a-source) |
+| Every change of state, and every start, leaves an alert event in Postgres, written in one transaction with the change, so a restart does not lose it; nothing sends the events yet | [`alert-event.spec.ts`](api/src/alerts/alert-event.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** delivery of the webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 

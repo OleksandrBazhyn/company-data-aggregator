@@ -83,6 +83,7 @@ describe('GET /metrics', () => {
           upsert: () => Promise.resolve(),
         },
         sourceTransition: { create: () => Promise.resolve() },
+        outboxEvent: { create: () => Promise.resolve() },
         $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
       })
       .overrideProvider(LOG_DESTINATION)

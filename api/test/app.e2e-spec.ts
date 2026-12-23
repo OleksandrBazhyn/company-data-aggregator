@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { ServiceStart } from '../src/alerts/service-start.js';
 import { AppModule } from '../src/app.module.js';
 import {
   LOG_DESTINATION,
@@ -19,6 +20,9 @@ describe('App (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
+      // Its row could not be told apart from a real one, to be cleaned up.
+      .overrideProvider(ServiceStart)
+      .useValue({})
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: (line: string) => (output += line) })
       .compile();
