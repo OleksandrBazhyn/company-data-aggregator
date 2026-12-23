@@ -4,12 +4,14 @@ import { Test } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { DEFAULT_PROVIDER_CONCURRENCY } from '../resilience/limit-provider.js';
 import { RETRY_BASE_DELAY_MS } from '../resilience/retry-provider.js';
 import { httpFailure } from './http-failure.js';
 import { MockProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
+  DEFAULT_PROVIDER_TIMEOUT_MS,
   type ProviderResponse,
 } from './provider.interface.js';
 import { ProvidersModule } from './providers.module.js';
@@ -124,6 +126,26 @@ describe('ProvidersModule', () => {
 
       await expect(answers).resolves.toEqual([down, down]);
       expect(source).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the calls over the limit of a source away from it', async () => {
+      // Ignores the signal, so the slots are never freed.
+      source.mockReturnValue(new Promise(() => undefined));
+      const [mock] = await load('mock');
+      const codes = Array.from(
+        { length: DEFAULT_PROVIDER_CONCURRENCY + 1 },
+        (_, i) => String(10_000_000 + i),
+      );
+
+      const answers = Promise.all(codes.map((code) => mock!.fetch(code)));
+      await jest.advanceTimersByTimeAsync(
+        2 * DEFAULT_PROVIDER_TIMEOUT_MS + RETRY_BASE_DELAY_MS,
+      );
+
+      expect((await answers).map((answer) => answer.status)).toEqual(
+        codes.map(() => 'failed'),
+      );
+      expect(source).toHaveBeenCalledTimes(DEFAULT_PROVIDER_CONCURRENCY);
     });
   });
 
