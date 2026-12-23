@@ -39,16 +39,22 @@ export class CachedProvider implements CompanyDataProvider {
     this.timeoutMs = provider.timeoutMs;
   }
 
+  /** The fresh answer, if there is one, without asking the source. */
+  peek(code: string): CachedResponse | undefined {
+    const cached = this.store.get(this.key(code));
+    // Copies on the way in and out: a consumer must not change the cache.
+    return cached && structuredClone(cached.response);
+  }
+
   async fetch(
     code: string,
     options: FetchOptions = {},
   ): Promise<ProviderResponse> {
-    const key = `${this.name}:${code}`;
     if (!options.refresh) {
-      const cached = this.store.get(key);
-      // Copies on the way in and out: a consumer must not change the cache.
-      if (cached) return structuredClone(cached.response);
+      const cached = this.peek(code);
+      if (cached) return cached;
     }
+    const key = this.key(code);
 
     const call = ++this.calls;
     const response = await this.provider.fetch(code, options);
@@ -61,6 +67,10 @@ export class CachedProvider implements CompanyDataProvider {
       );
     }
     return response;
+  }
+
+  private key(code: string): string {
+    return `${this.name}:${code}`;
   }
 }
 

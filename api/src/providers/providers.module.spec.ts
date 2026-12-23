@@ -58,7 +58,7 @@ describe('ProvidersModule', () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
   });
 
-  describe('cache', () => {
+  describe('resilience', () => {
     const response: ProviderResponse = {
       status: 'not_found',
       fetchedAt: '2026-01-01T00:00:00.000Z',
@@ -86,6 +86,14 @@ describe('ProvidersModule', () => {
       jest.advanceTimersByTime(mock!.ttl.freshSec * 1000);
       await mock!.fetch('12345678');
       expect(source).toHaveBeenCalledTimes(2);
+    });
+
+    it('shares one call between parallel requests', async () => {
+      const [mock] = await load('mock');
+
+      await Promise.all([mock!.fetch('12345678'), mock!.fetch('12345678')]);
+
+      expect(source).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -140,11 +148,12 @@ describe('ProvidersModule', () => {
     it('slows the mock down with slow', async () => {
       const answer = await ask('slow');
 
-      await jest.advanceTimersByTimeAsync(29_999);
+      // Slower than the deadline of the shared call, which therefore gives up.
+      await jest.advanceTimersByTimeAsync(4999);
       expect(answer.response).toBeUndefined();
 
       await jest.advanceTimersByTimeAsync(1);
-      expect(answer.response).toMatchObject({ status: 'found' });
+      expect(answer.response).toMatchObject({ reason: 'timeout' });
     });
 
     it('fails on startup for an unknown value', async () => {
