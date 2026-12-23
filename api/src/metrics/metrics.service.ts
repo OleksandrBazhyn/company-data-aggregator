@@ -7,6 +7,7 @@ import {
   Histogram,
   Registry,
 } from 'prom-client';
+import { SOURCE_STATES, type SourceState } from '../alerts/source-state.js';
 import type {
   ProviderErrorClass,
   ProviderResponse,
@@ -40,6 +41,7 @@ const DURATION_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 3, 4, 5, 7.5, 10, 20, 30, 60];
 export class MetricsService {
   readonly registry = new Registry();
   private readonly breakers = new Map<string, () => BreakerState>();
+  private readonly states = new Map<string, () => SourceState>();
   private readonly calls = new Counter({
     name: 'source_calls_total',
     help: 'Calls that reached a source, by their status or error class',
@@ -82,6 +84,20 @@ export class MetricsService {
         }
       },
     });
+    const states = this.states;
+    new Gauge({
+      name: 'source_state',
+      help: '1 for the state a source is in',
+      labelNames: ['source', 'state'],
+      registers: [this.registry],
+      collect() {
+        for (const [source, current] of states) {
+          for (const state of SOURCE_STATES) {
+            this.set({ source, state }, Number(current() === state));
+          }
+        }
+      },
+    });
   }
 
   sourceCall(
@@ -103,8 +119,13 @@ export class MetricsService {
    * Every series of the source starts at zero, so that its first failure is
    * seen as an increase.
    */
-  registerSource(source: string, breakerState: () => BreakerState): void {
+  registerSource(
+    source: string,
+    breakerState: () => BreakerState,
+    sourceState: () => SourceState,
+  ): void {
     this.breakers.set(source, breakerState);
+    this.states.set(source, sourceState);
     for (const outcome of Object.keys(OUTCOMES)) {
       this.calls.inc({ source, outcome }, 0);
     }

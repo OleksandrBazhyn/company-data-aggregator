@@ -1,4 +1,8 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  OnApplicationShutdown,
+  OnModuleInit,
+} from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -22,7 +26,7 @@ export function poolConfig(connectionString: string) {
 @Injectable()
 export class PrismaService
   extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
+  implements OnModuleInit, OnApplicationShutdown
 {
   constructor(configService: ConfigService<Env, true>) {
     const adapter = new PrismaPg(
@@ -37,7 +41,8 @@ export class PrismaService
     await this.$executeRaw`SELECT 1`;
   }
 
-  async onModuleDestroy(): Promise<void> {
+  // Not on destroy: Nest closes the HTTP server later, and requests still write.
+  async onApplicationShutdown(): Promise<void> {
     await this.$disconnect();
   }
 }

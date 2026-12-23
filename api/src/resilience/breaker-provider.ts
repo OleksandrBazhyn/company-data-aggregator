@@ -15,8 +15,17 @@ export interface BreakerOptions {
   /** Failures in a row that open the breaker. */
   failures: number;
   pauseMs: number;
-  /** Told of every call that reached the source, once. */
-  onCall?: (response: ProviderResponse, durationMs: number) => void;
+  /**
+   * Told of every call that reached the source, once. `current` is `false` for a
+   * call older than the latest opening or closing.
+   */
+  onCall?: (
+    response: ProviderResponse,
+    durationMs: number,
+    current: boolean,
+  ) => void;
+  /** Told of every opening, with the failure behind it. */
+  onOpen?: (failure: ProviderFailure) => void;
 }
 
 export type BreakerState = 'closed' | 'open' | 'half-open';
@@ -102,8 +111,9 @@ export class BreakerProvider implements CompanyDataProvider {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', abandon);
-      this.options.onCall?.(response, this.now() - startedAt);
-      if (period === this.period) this.record(response);
+      const current = period === this.period;
+      this.options.onCall?.(response, this.now() - startedAt, current);
+      if (current) this.record(response);
     };
     const abandon = () =>
       settle({ status: 'failed', errorClass: 'transient', reason: 'timeout' });
@@ -146,6 +156,7 @@ export class BreakerProvider implements CompanyDataProvider {
     this.logger.warn(
       `The breaker of "${this.name}" opened for ${this.options.pauseMs / 1000} s after ${this.describe()}`,
     );
+    this.options.onOpen?.({ ...this.lastFailure! });
   }
 
   private close(): void {

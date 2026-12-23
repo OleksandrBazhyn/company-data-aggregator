@@ -156,6 +156,10 @@ describe('GET /companies/:edrpou with the cache', () => {
       // No database in unit tests: saving a snapshot does nothing.
       .useValue({
         providerSnapshot: { upsert: () => Promise.resolve() },
+        sourceStatus: {
+          findMany: () => Promise.resolve([]),
+          upsert: () => Promise.resolve(),
+        },
       })
       .compile();
 

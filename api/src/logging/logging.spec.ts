@@ -10,6 +10,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { SourceStateService } from '../alerts/source-state.service.js';
 import { CompaniesModule } from '../companies/companies.module.js';
 import { parseEnv } from '../config/env.js';
 import {
@@ -100,6 +101,9 @@ describe('logging', () => {
       .useValue({ write: (line: string) => (output += line) })
       .overrideProvider(COMPANY_PROVIDERS)
       .useValue([broken])
+      // Its store needs the database, and no source is built here.
+      .overrideProvider(SourceStateService)
+      .useValue({})
       .compile();
 
     app = moduleRef.createNestApplication();

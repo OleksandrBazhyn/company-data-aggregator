@@ -7,6 +7,7 @@ import {
   type ProviderResponse,
 } from '../providers/provider.interface.js';
 import {
+  type BreakerOptions,
   BreakerProvider,
   DEFAULT_BREAKER_FAILURES,
   DEFAULT_BREAKER_PAUSE_SEC,
@@ -588,14 +589,20 @@ describe('BreakerProvider onCall', () => {
   function watched() {
     let time = 0;
     const fetch = jest.fn<CompanyDataProvider['fetch']>();
-    const onCall =
-      jest.fn<(response: ProviderResponse, durationMs: number) => void>();
+    const onCall = jest.fn<NonNullable<BreakerOptions['onCall']>>();
+    const onOpen = jest.fn<NonNullable<BreakerOptions['onOpen']>>();
     const breaker = new BreakerProvider(
       { ...setup().source, fetch },
-      { failures: 1, pauseMs: PAUSE_MS, onCall },
+      { failures: 1, pauseMs: PAUSE_MS, onCall, onOpen },
       () => time,
     );
-    return { breaker, fetch, onCall, pass: (ms: number) => (time += ms) };
+    return {
+      breaker,
+      fetch,
+      onCall,
+      onOpen,
+      pass: (ms: number) => (time += ms),
+    };
   }
 
   beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockReturnValue());
@@ -610,7 +617,7 @@ describe('BreakerProvider onCall', () => {
 
     await breaker.fetch(CODE);
 
-    expect(onCall.mock.calls).toEqual([[found, 120]]);
+    expect(onCall.mock.calls).toEqual([[found, 120, true]]);
   });
 
   it('reports nothing for a call kept away from the source', async () => {
@@ -635,7 +642,7 @@ describe('BreakerProvider onCall', () => {
     call.resolve(found);
     await answer;
 
-    expect(onCall.mock.calls).toEqual([[timedOut, 5000]]);
+    expect(onCall.mock.calls).toEqual([[timedOut, 5000, true]]);
   });
 
   it('reports a rejected call as bad content', async () => {
@@ -645,8 +652,40 @@ describe('BreakerProvider onCall', () => {
     await expect(breaker.fetch(CODE)).rejects.toThrow('bug');
 
     expect(onCall.mock.calls).toEqual([
-      [{ status: 'failed', errorClass: 'bad_content', reason: 'parse' }, 0],
+      [
+        { status: 'failed', errorClass: 'bad_content', reason: 'parse' },
+        0,
+        true,
+      ],
     ]);
+  });
+
+  it('marks the outcome of a call older than the latest opening', async () => {
+    const { breaker, fetch, onCall } = watched();
+    const slow = held(fetch);
+    fetch.mockResolvedValue(down);
+    const answer = breaker.fetch(CODE);
+    await breaker.fetch(CODE);
+
+    slow.resolve(found);
+    await answer;
+
+    expect(onCall).toHaveBeenLastCalledWith(found, 0, false);
+  });
+
+  it('tells of every opening with the failure behind it, after the call', async () => {
+    const { breaker, fetch, onCall, onOpen, pass } = watched();
+    fetch.mockResolvedValue(down);
+
+    await breaker.fetch(CODE);
+    await breaker.fetch(CODE);
+    pass(PAUSE_MS);
+    await breaker.fetch(CODE);
+
+    expect(onOpen.mock.calls).toEqual([[down], [down]]);
+    expect(onCall.mock.invocationCallOrder[0]).toBeLessThan(
+      onOpen.mock.invocationCallOrder[0]!,
+    );
   });
 });
 

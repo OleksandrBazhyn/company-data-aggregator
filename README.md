@@ -23,6 +23,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Identical parallel requests make one call to a source, and a client giving up does not cancel it | [`single-flight-provider.spec.ts`](api/src/resilience/single-flight-provider.spec.ts) |
 | JSON logs with a request id; secrets, tax numbers, phones and emails are masked on the finished line | [`logging.spec.ts`](api/src/logging/logging.spec.ts), [`mask.spec.ts`](api/src/logging/mask.spec.ts) |
 | `/health/live` needs nothing, `/health/ready` turns red without the database (checked at most once in 30 s); `/metrics` shows requests, calls to each source and their time, cache hits and the breaker state | [`metrics.spec.ts`](api/src/metrics/metrics.spec.ts), [`health.controller.spec.ts`](api/src/health/health.controller.spec.ts), [`app.e2e-spec.ts`](api/test/app.e2e-spec.ts), [try it](#try-it) |
+| Each source is `healthy`, `degraded`, `down` or `auth_failed`; it gets worse at once and is healthy again only after 3 successes in a row and 5 minutes without a failure. The state and the history of changes are kept in Postgres and shown in `/metrics` and the log | [`source-state.spec.ts`](api/src/alerts/source-state.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts), [break a source](#break-a-source) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
 **Not there yet:** webhook alerts, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
@@ -99,6 +100,8 @@ curl -i http://localhost:3000/companies/12345678
 | `expired_session` | returns 200 with a login page instead of data |
 
 With the mock as the only source, a company it has answered for in the last 24 hours comes back as `200` with `"origin": "stale"`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice. With `slow` the answer comes at the 10 s deadline of the request (`REQUEST_DEADLINE_MS`), while the second attempt is still running. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
+
+`source_state` in `/metrics` follows: `forbidden` makes the source `auth_failed` at the first call, `empty` and `expired_session` make it `degraded`, and the open breaker makes it `down` unless it is `auth_failed`. With `MOCK_FAULT` back to `none`, it is `healthy` again after three successful calls in a row, at the earliest 5 minutes after its last failure (`RECOVERY_QUIET_SEC`), also over a restart. Only calls that reach the source count: ask for three different codes, or add `?refresh=true`, as an answer from the cache proves nothing.
 
 ## Development
 
