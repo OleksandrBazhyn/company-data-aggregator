@@ -552,4 +552,50 @@ describe('SnapshotProvider', () => {
       expect(fetch).toHaveBeenCalledTimes(3);
     });
   });
+
+  // The probes ask past the snapshots, but what they learn about the access
+  // counts (D-10, D-30).
+  describe('probe', () => {
+    const rejected = httpFailure(401);
+
+    async function taken(provider: SnapshotProvider) {
+      const prepared = provider.standIn(CODE, down);
+      await jest.advanceTimersByTimeAsync(0);
+      const answer = prepared.take();
+      prepared.done();
+      return answer;
+    }
+
+    it('withholds snapshots once the source rejects our key, until it lets us in', async () => {
+      const { provider, fetch } = await withSnapshot(rejected);
+
+      await expect(provider.probe(CODE)).resolves.toEqual(rejected);
+      await expect(taken(provider)).resolves.toEqual(down);
+
+      fetch.mockResolvedValue(found('probed'));
+      await provider.probe(CODE);
+      await expect(taken(provider)).resolves.toEqual(stale('saved'));
+    });
+
+    it('keeps nothing of the answer', async () => {
+      const { provider, store, fetch } = setup();
+      fetch.mockResolvedValueOnce(found('probed')).mockResolvedValue(notFound);
+
+      await provider.probe(CODE);
+      await provider.probe(CODE);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(store.save).not.toHaveBeenCalled();
+      expect(store.delete).not.toHaveBeenCalled();
+    });
+
+    // The probe code must not reach the log, and an error may quote it.
+    it('leaves a rejection to its caller, logging nothing', async () => {
+      const { provider, fetch } = setup();
+      fetch.mockRejectedValue(new Error(CODE));
+
+      await expect(provider.probe(CODE)).rejects.toThrow();
+      expect(logged).not.toHaveBeenCalled();
+    });
+  });
 });
