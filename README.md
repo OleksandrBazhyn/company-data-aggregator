@@ -30,7 +30,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -135,4 +135,14 @@ npm run lint
 npm run build
 ```
 
-CI runs all of these and a secret scan on every pull request.
+The web app (React, Vite) does not call the API yet. It needs Node.js `^22.22.2`, `^24.15.0` or `>=26.0.0`. Run from `web/`:
+
+```bash
+npm ci
+npm run dev         # http://localhost:5173
+npm test
+npm run lint
+npm run build       # type check and production build
+```
+
+CI runs the checks of both and a secret scan on every pull request.
