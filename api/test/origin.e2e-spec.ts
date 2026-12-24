@@ -29,7 +29,12 @@ describe('Origin and deadline (e2e)', () => {
   async function start(changes: Partial<Env> = {}) {
     await app?.close();
     output = '';
-    const env = { ...parseEnv(process.env), MOCK_FAULT: 'none', ...changes };
+    const env = {
+      ...parseEnv(process.env),
+      PROVIDERS: ['mock'],
+      MOCK_FAULT: 'none',
+      ...changes,
+    };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ConfigService)
       .useValue({ get: (key: keyof typeof env) => env[key] })

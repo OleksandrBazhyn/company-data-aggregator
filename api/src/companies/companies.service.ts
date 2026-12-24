@@ -6,6 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { dedupeLicenses } from '../domain/dedupe.js';
+import {
+  type CertificateRequest,
+  enrichCertificates,
+  readableRequests,
+} from '../domain/enrich.js';
 import { certificateStatus, expiryStatus, isIsoDay } from '../domain/status.js';
 import type {
   Certificate,
@@ -25,6 +30,7 @@ import {
   type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
+  type ProviderResult,
 } from '../providers/provider.interface.js';
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
@@ -89,6 +95,7 @@ export class CompaniesService {
         }
         return {
           name: provider.name,
+          role: provider.role,
           response: stale ? response : refuseStale(response),
         };
       }),
@@ -97,17 +104,16 @@ export class CompaniesService {
     const sources = Object.fromEntries(
       answers.map(({ name, response }) => [name, toSourceState(response)]),
     );
-    const found = answers
-      .flatMap(({ response }) =>
-        response.status === 'found' ? [response] : [],
-      )
-      // Live data first: it wins where only one value can be shown.
-      .sort((a, b) => Number(Boolean(a.stale)) - Number(Boolean(b.stale)))
-      .map(({ data }) => data);
+    // An auxiliary source only adds details, so it says nothing about the company.
+    const deciding = answers.filter(({ role }) => role !== 'auxiliary');
+    const found = liveFirst(deciding).map(({ data }) => data);
 
     if (found.length === 0) {
       // Only a unanimous "not found" proves that there is no such company.
-      if (answers.every((a) => a.response.status === 'not_found')) {
+      if (
+        deciding.length > 0 &&
+        deciding.every((a) => a.response.status === 'not_found')
+      ) {
         throw new NotFoundException(`Company ${code} not found`);
       }
       throw new BadGatewayException('Data sources could not answer');
@@ -115,7 +121,10 @@ export class CompaniesService {
 
     const now = new Date();
     const licenses = found.flatMap((data) => data.licenses ?? []);
-    const certificates = found.flatMap((data) => data.certificates ?? []);
+    const certificates = enrichCertificates(
+      found.flatMap((data) => data.certificates ?? []),
+      this.requestsFrom(answers),
+    );
 
     return {
       edrpou: code,
@@ -138,6 +147,24 @@ export class CompaniesService {
       })),
       sources,
     };
+  }
+
+  /** Broken requests must not fail the lookup, and their content is not logged. */
+  private requestsFrom(
+    answers: readonly { name: string; response: ProviderResponse }[],
+  ): CertificateRequest[] {
+    // The order matters: a live request is preferred to a stale one.
+    return liveFirst(answers).flatMap(({ name, data }) => {
+      const given: unknown = data.certificateRequests ?? [];
+      const list: unknown[] = Array.isArray(given) ? given : [given];
+      const readable = readableRequests(list);
+      if (readable.length < list.length) {
+        this.logger.warn(
+          `Provider "${name}" gave ${list.length - readable.length} unreadable certificate requests`,
+        );
+      }
+      return readable;
+    });
   }
 
   /** Never rejects: one broken source must not fail the whole lookup. */
@@ -174,6 +201,17 @@ export class CompaniesService {
       clearTimeout(timer);
     }
   }
+}
+
+/** What the sources found, live data first: it wins over stale data. */
+function liveFirst(
+  answers: readonly { name: string; response: ProviderResponse }[],
+): { name: string; data: ProviderResult }[] {
+  return answers
+    .flatMap(({ name, response }) =>
+      response.status === 'found' ? [{ name, ...response }] : [],
+    )
+    .sort((a, b) => Number(Boolean(a.stale)) - Number(Boolean(b.stale)));
 }
 
 function summarizeModules(

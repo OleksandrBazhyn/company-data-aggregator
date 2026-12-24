@@ -2,7 +2,7 @@
 
 External sources can hold good data and still be hard to reach: they are slow, they refuse a hosting address, their sessions expire, or they answer `200 OK` with no data in it. This service sits between such sources and its users, and is mostly about what happens when one of them misbehaves.
 
-The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and a mock source with fictional data. Adapters for real sources will live in a private repository; loading them is not built yet.
+The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and two mock sources with fictional data. Adapters for real sources will live in a private repository; loading them is not built yet.
 
 It is a rewrite of an earlier service of mine. AI agents do the work task by task against a written [plan](docs/plan.md), [decision log](docs/decisions.md) and [rules](CLAUDE.md) (in Ukrainian); I approve and merge every pull request, and `main` only accepts pull requests with green CI.
 
@@ -26,9 +26,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Each source is `healthy`, `degraded`, `down` or `auth_failed`; it gets worse at once and is healthy again only after 3 successes in a row and 5 minutes without a failure. The state and the history of changes are kept in Postgres and shown in `/metrics` and the log | [`source-state.spec.ts`](api/src/alerts/source-state.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts), [break a source](#break-a-source) |
 | Every change of state, and every start, leaves an alert event in Postgres, written in one transaction with the change, so a restart does not lose it | [`alert-event.spec.ts`](api/src/alerts/alert-event.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts) |
 | The events are posted to a webhook, signed, and retried with growing pauses for up to a day; a source which stays `down` is announced again every hour; two senders do not post one event twice; the database is not polled | [`outbox-sender.spec.ts`](api/src/alerts/outbox-sender.spec.ts), [`webhook.e2e-spec.ts`](api/test/webhook.e2e-spec.ts), [contract](docs/alerts-contract.md), [receive the alerts](#receive-the-alerts) |
+| An auxiliary source only adds contacts to certificates: its requests are never returned, it has no say in 404 or 502, and when it fails the answer comes without them. A slow one still holds the answer, up to the deadline of the request | [`enrich.spec.ts`](api/src/domain/enrich.spec.ts), [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`auxiliary.e2e-spec.ts`](api/test/auxiliary.e2e-spec.ts) |
 | With `PROBE_CODE` set, every source is asked for that company every hour (a setting), past the cache; "not found" or an empty answer makes it `degraded`, and a source can recover without traffic | [`probes.spec.ts`](api/src/providers/probes.spec.ts), [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts), [probes and heartbeat](#probes-and-heartbeat) |
 | With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
-| The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
+| The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
 **Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
 
@@ -50,7 +51,7 @@ Point platform probes and monitors at `/health/live`: `ready` asks the database 
 
 ```bash
 curl -i http://localhost:3000/companies/12345678                # a company
-curl -i http://localhost:3000/companies/00000000                # 404: every source says there is none
+curl -i http://localhost:3000/companies/00000000                # 404: every source but the auxiliary says there is none
 curl -i http://localhost:3000/companies/99999999                # 502: the source cannot answer
 curl -i "http://localhost:3000/companies/12345678?refresh=true" # skips the cache
 curl -i "http://localhost:3000/companies/12345678?stale=false"  # takes no stale data
@@ -73,7 +74,8 @@ The mock takes 200–500 ms to answer. Ask for the same company twice and the se
 
 ```json
 "sources": {
-  "mock": { "status": "found", "origin": "cache", "fetchedAt": "2026-12-23T11:10:00.938Z" }
+  "mock": { "status": "found", "origin": "cache", "fetchedAt": "2026-12-23T11:10:00.938Z" },
+  "mock-requests": { "status": "found", "origin": "cache", "fetchedAt": "2026-12-23T11:10:00.912Z" }
 }
 ```
 
@@ -103,7 +105,9 @@ curl -i http://localhost:3000/companies/12345678
 | `empty`           | returns 200 without the expected data         |
 | `expired_session` | returns 200 with a login page instead of data |
 
-With the mock as the only source, a company it has answered for in the last 24 hours comes back as `200` with `"origin": "stale"`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice. With `slow` the answer comes at the 10 s deadline of the request (`REQUEST_DEADLINE_MS`), while the second attempt is still running. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
+`mock` is the only source which can say anything about a company: one it has answered for in the last 24 hours comes back as `200` with `"origin": "stale"`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice. With `slow` the answer comes at the 10 s deadline of the request (`REQUEST_DEADLINE_MS`), while the second attempt is still running. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
+
+`MOCK_REQUESTS_FAULT` takes the same values and breaks `mock-requests`, the auxiliary source: the answer stays `200`, and the certificates lose their phones and addresses once nothing cached or stored can stand in for it.
 
 `source_state` in `/metrics` follows: `forbidden` makes the source `auth_failed` at the first call, `empty` and `expired_session` make it `degraded`, and the open breaker makes it `down` unless it is `auth_failed`. With `MOCK_FAULT` back to `none`, it is `healthy` again after three successful calls in a row, at the earliest 5 minutes after its last failure (`RECOVERY_QUIET_SEC`), also over a restart. Only calls that reach the source count: ask for three different codes, or add `?refresh=true`, as an answer from the cache proves nothing.
 

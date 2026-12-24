@@ -28,6 +28,35 @@ const FROM_MATCH = ['adminReg', 'ipn'] as const;
 /** May also come from another request of the person. */
 const CONTACTS = ['email', 'phone', 'address', 'city'] as const;
 
+const OPTIONAL = [
+  'submittedTime',
+  'keyType',
+  ...FROM_MATCH,
+  ...CONTACTS,
+] as const;
+
+/**
+ * What can be used of the requests a source gave: one without a text `person`
+ * and `submittedAt` is dropped, and so is any other field that is not text.
+ */
+export function readableRequests(
+  requests: readonly unknown[],
+): CertificateRequest[] {
+  return requests.flatMap((entry) => {
+    const raw = (entry ?? {}) as Record<string, unknown>;
+    const { person, submittedAt } = raw;
+    if (typeof person !== 'string' || typeof submittedAt !== 'string')
+      return [];
+
+    const request: CertificateRequest = { person, submittedAt };
+    for (const field of OPTIONAL) {
+      const value = raw[field];
+      if (typeof value === 'string') request[field] = value;
+    }
+    return [request];
+  });
+}
+
 /**
  * Fills in certificates from the requests of their holders.
  *
@@ -38,7 +67,8 @@ const CONTACTS = ['email', 'phone', 'address', 'city'] as const;
  *
  * The administrator and the tax number come only from the matched request.
  * Contacts that it does not have come from the latest request of the person
- * that does. Values the certificate already has are kept.
+ * that does. Of requests filed at the same time the earlier in the list is
+ * preferred. Values the certificate already has are kept.
  */
 export function enrichCertificates(
   certificates: readonly Certificate[],
@@ -78,7 +108,7 @@ export function enrichCertificates(
       const value =
         present(enriched[field]) ??
         present(matched?.[field]) ??
-        theirs.findLast((r) => present(r[field]))?.[field];
+        latest(theirs.filter((r) => present(r[field])))?.[field];
       if (value !== undefined) enriched[field] = value;
     }
     return enriched;
@@ -92,7 +122,7 @@ function matchAll(
   const matches = new Map<Certificate, CertificateRequest>();
   const used = new Set<CertificateRequest>();
   const take = (certificate: Certificate, candidates: CertificateRequest[]) => {
-    const request = candidates.find((r) => !used.has(r)) ?? candidates.at(-1);
+    const request = candidates.find((r) => !used.has(r)) ?? latest(candidates);
     if (!request) return;
     matches.set(certificate, request);
     used.add(request);
@@ -122,6 +152,14 @@ function matchAll(
   for (const { certificate, filing } of rest) take(certificate, filing);
 
   return matches;
+}
+
+/** The first of those filed last, in a list sorted by filing time. */
+function latest(
+  requests: readonly CertificateRequest[],
+): CertificateRequest | undefined {
+  const last = requests.at(-1);
+  return last && requests.find((r) => filedAt(r) === filedAt(last));
 }
 
 /** The requests of the latest day on or before the issue date; oldest first. */
