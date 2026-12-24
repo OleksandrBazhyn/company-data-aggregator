@@ -53,6 +53,18 @@ export function transitionEvent(
   };
 }
 
+/** Says again that a source is still down, with what was known at first. */
+export function reminderEvent(last: AlertEvent, at: Date): AlertEvent {
+  const { source, details } = last;
+  return {
+    ...TYPES.down,
+    source,
+    occurredAt: at,
+    message: `${source}: still down`,
+    details,
+  };
+}
+
 export function serviceStartedEvent(at: Date): AlertEvent {
   return {
     ...TYPES.started,

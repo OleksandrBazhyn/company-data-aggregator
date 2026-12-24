@@ -11,7 +11,18 @@ import {
 } from '../resilience/breaker-provider.js';
 import { DEFAULT_REQUEST_DEADLINE_MS } from '../resilience/deadline-provider.js';
 
-const envSchema = z.object({
+const DEFAULT_ALERT_REMINDER_MIN = 60;
+
+/** An empty value in an env file means that the variable is not set. */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => value || undefined, schema.optional());
+
+function holdsCredentials(value: string): boolean {
+  const url = URL.parse(value);
+  return !!(url?.username || url?.password);
+}
+
+const variables = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -72,9 +83,35 @@ const envSchema = z.object({
     .min(1)
     .max(600_000)
     .default(DEFAULT_REQUEST_DEADLINE_MS),
+  // Where alerts are posted (docs/alerts-contract.md); none are sent without it.
+  ALERT_WEBHOOK_URL: optional(
+    z
+      .url({ protocol: /^https?$/, error: 'must be an http or https URL' })
+      // `fetch` refuses such an address.
+      .refine((url) => !holdsCredentials(url), 'must not hold credentials'),
+  ),
+  // Signs the alerts, so that the receiver can tell they are from here.
+  ALERT_WEBHOOK_SECRET: optional(
+    z.string().min(16, 'must be at least 16 characters'),
+  ),
+  // How often the alert of a source which stays down is repeated (D-13).
+  ALERT_REMINDER_MIN: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(10_080)
+    .default(DEFAULT_ALERT_REMINDER_MIN),
   // Breaks the mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
+
+const envSchema = variables.refine(
+  (env) => !env.ALERT_WEBHOOK_URL || env.ALERT_WEBHOOK_SECRET,
+  {
+    path: ['ALERT_WEBHOOK_SECRET'],
+    message: 'is required with ALERT_WEBHOOK_URL',
+  },
+);
 
 export type Env = Readonly<z.infer<typeof envSchema>>;
 

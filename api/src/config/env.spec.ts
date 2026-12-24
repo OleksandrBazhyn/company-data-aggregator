@@ -17,6 +17,7 @@ describe('parseEnv', () => {
       RECOVERY_QUIET_SEC: 300,
       DEGRADED_PARTIALS: 3,
       REQUEST_DEADLINE_MS: 10_000,
+      ALERT_REMINDER_MIN: 60,
     });
   });
 
@@ -84,6 +85,79 @@ describe('parseEnv', () => {
     it.each(['', 'abc', '0', '-1', '1.5'])('rejects %p', (value) => {
       expect(() => parseEnv({ ...base, [name]: value })).toThrow(name);
     });
+  });
+
+  describe('alert webhook', () => {
+    const url = 'https://receiver.example/hook';
+    const secret = 'sixteen-chars-ok';
+
+    it('is off without an address, also an empty one', () => {
+      const env = parseEnv({
+        ...base,
+        ALERT_WEBHOOK_URL: '',
+        ALERT_WEBHOOK_SECRET: '',
+      });
+
+      expect(env.ALERT_WEBHOOK_URL).toBeUndefined();
+      expect(env.ALERT_WEBHOOK_SECRET).toBeUndefined();
+    });
+
+    it.each([url, 'http://127.0.0.1:8080/hook?a=b@c'])('takes %p', (value) => {
+      expect(
+        parseEnv({
+          ...base,
+          ALERT_WEBHOOK_URL: value,
+          ALERT_WEBHOOK_SECRET: secret,
+        }).ALERT_WEBHOOK_URL,
+      ).toBe(value);
+    });
+
+    it.each([
+      'ftp://receiver.example',
+      'receiver.example/hook',
+      'https://user:hunter2@receiver.example',
+      'https:user:hunter2@receiver.example',
+      'https://:hunter2@receiver.example',
+      'https:////user:hunter2@receiver.example',
+    ])('rejects %p without repeating it', (value) => {
+      const parse = () =>
+        parseEnv({
+          ...base,
+          ALERT_WEBHOOK_URL: value,
+          ALERT_WEBHOOK_SECRET: secret,
+        });
+
+      expect(parse).toThrow('ALERT_WEBHOOK_URL');
+      expect(parse).not.toThrow('receiver.example');
+    });
+
+    it.each([undefined, '', 'short'])(
+      'rejects the secret %p with an address',
+      (value) => {
+        expect(() =>
+          parseEnv({
+            ...base,
+            ALERT_WEBHOOK_URL: url,
+            ALERT_WEBHOOK_SECRET: value,
+          }),
+        ).toThrow('ALERT_WEBHOOK_SECRET');
+      },
+    );
+
+    it('reads the reminder interval in minutes', () => {
+      expect(
+        parseEnv({ ...base, ALERT_REMINDER_MIN: '5' }).ALERT_REMINDER_MIN,
+      ).toBe(5);
+    });
+
+    it.each(['', '0', '1.5', '10081'])(
+      'rejects ALERT_REMINDER_MIN %p',
+      (value) => {
+        expect(() => parseEnv({ ...base, ALERT_REMINDER_MIN: value })).toThrow(
+          'ALERT_REMINDER_MIN',
+        );
+      },
+    );
   });
 
   describe('REQUEST_DEADLINE_MS', () => {

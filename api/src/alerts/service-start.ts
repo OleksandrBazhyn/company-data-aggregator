@@ -16,6 +16,8 @@ export class ServiceStart
   constructor(
     private readonly prisma: PrismaService,
     private readonly now: () => Date = () => new Date(),
+    /** Called once the event is in the outbox. */
+    private readonly onEvent: () => void = () => {},
   ) {}
 
   // Not awaited: an alert is no reason to hold up the start.
@@ -32,6 +34,7 @@ export class ServiceStart
       await this.prisma.outboxEvent.create({
         data: serviceStartedEvent(this.now()),
       });
+      this.onEvent();
     } catch (error) {
       // Without the message: a database error may quote the data it was given.
       const { name, code } = error as { name?: string; code?: string };

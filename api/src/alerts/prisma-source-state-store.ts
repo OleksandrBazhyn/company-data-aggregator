@@ -19,7 +19,11 @@ const COLUMNS: Record<SourceState, Column> = {
 };
 
 export class PrismaSourceStateStore implements SourceStateStore {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** Called once an event is in the outbox. */
+    private readonly onEvent: () => void = () => {},
+  ) {}
 
   async load(sources: string[]): Promise<StoredSource[]> {
     const rows = await this.prisma.sourceStatus.findMany({
@@ -85,5 +89,6 @@ export class PrismaSourceStateStore implements SourceStateStore {
         }));
       if (!stored) throw error;
     }
+    this.onEvent();
   }
 }
