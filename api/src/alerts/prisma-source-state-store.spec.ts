@@ -23,13 +23,17 @@ function setup() {
   const $transaction = jest.fn((queries: unknown[], _options: object) =>
     Promise.resolve(queries),
   );
-  const store = new PrismaSourceStateStore({
-    sourceStatus: { upsert },
-    sourceTransition: { create, findUnique: find },
-    outboxEvent: { create: event },
-    $transaction,
-  } as unknown as PrismaService);
-  return { store, upsert, create, event, find, $transaction };
+  const wake = jest.fn();
+  const store = new PrismaSourceStateStore(
+    {
+      sourceStatus: { upsert },
+      sourceTransition: { create, findUnique: find },
+      outboxEvent: { create: event },
+      $transaction,
+    } as unknown as PrismaService,
+    wake,
+  );
+  return { store, upsert, create, event, find, $transaction, wake };
 }
 
 const transition = {
@@ -64,6 +68,18 @@ describe('PrismaSourceStateStore', () => {
     expect(create.mock.calls[0]).toHaveProperty('0.data.id', 'event-1');
     // Not a column of the history.
     expect(create.mock.calls[0]).not.toHaveProperty('0.data.unhealthySince');
+  });
+
+  it('wakes the sender once an event is written, and only then', async () => {
+    const { store, $transaction, wake } = setup();
+
+    await store.save(current);
+    $transaction.mockRejectedValueOnce(new Error('asleep'));
+    await expect(store.save(current, transition)).rejects.toThrow('asleep');
+    expect(wake).not.toHaveBeenCalled();
+    await store.save(current, transition);
+
+    expect(wake).toHaveBeenCalledTimes(1);
   });
 
   const duplicate = Object.assign(new Error(), { code: 'P2002' });

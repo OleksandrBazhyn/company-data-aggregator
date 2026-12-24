@@ -35,6 +35,23 @@ describe('ServiceStart', () => {
     ]);
   });
 
+  it('wakes the sender once the event is written', async () => {
+    const wake = jest.fn();
+    const service = new ServiceStart(
+      {
+        outboxEvent: { create: () => Promise.resolve() },
+      } as unknown as PrismaService,
+      () => at,
+      wake,
+    );
+
+    service.onApplicationBootstrap();
+    expect(wake).not.toHaveBeenCalled();
+    await service.onApplicationShutdown();
+
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
   it('does not hold up the start, and waits for the write on shutdown', async () => {
     let release!: () => void;
     const { service } = setup(
