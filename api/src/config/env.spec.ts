@@ -19,6 +19,7 @@ describe('parseEnv', () => {
       DEGRADED_PARTIALS: 3,
       REQUEST_DEADLINE_MS: 10_000,
       ALERT_REMINDER_MIN: 60,
+      PROBE_INTERVAL_MIN: 60,
     });
   });
 
@@ -224,6 +225,59 @@ describe('parseEnv', () => {
       expect(() => parseEnv({ ...base, PROVIDERS: value })).toThrow(
         /PROVIDERS/,
       );
+    });
+  });
+
+  describe('probes and heartbeat', () => {
+    it('are off when not set, also when empty', () => {
+      for (const env of [
+        parseEnv(base),
+        parseEnv({ ...base, PROBE_CODE: '', HEARTBEAT_URL: '' }),
+      ]) {
+        expect(env.PROBE_CODE).toBeUndefined();
+        expect(env.HEARTBEAT_URL).toBeUndefined();
+        expect(env.PROBE_INTERVAL_MIN).toBe(60);
+      }
+    });
+
+    it.each(['12345678', '0012345678'])('takes the probe code %p', (value) => {
+      expect(parseEnv({ ...base, PROBE_CODE: value }).PROBE_CODE).toBe(value);
+    });
+
+    it.each(['1234567', '123456789', 'abcdefgh', ' 12345678'])(
+      'rejects the probe code %p without repeating it',
+      (value) => {
+        const parse = () => parseEnv({ ...base, PROBE_CODE: value });
+
+        expect(parse).toThrow('PROBE_CODE');
+        expect(parse).not.toThrow(value);
+      },
+    );
+
+    it.each(['', '0', '1.5', '10081'])(
+      'rejects PROBE_INTERVAL_MIN %p',
+      (value) => {
+        expect(() => parseEnv({ ...base, PROBE_INTERVAL_MIN: value })).toThrow(
+          'PROBE_INTERVAL_MIN',
+        );
+      },
+    );
+
+    it('takes an address for the heartbeat', () => {
+      const url = 'https://monitor.example/ping/abc';
+
+      expect(parseEnv({ ...base, HEARTBEAT_URL: url }).HEARTBEAT_URL).toBe(url);
+    });
+
+    it.each([
+      'ftp://monitor.example',
+      'monitor.example/ping',
+      'https://user:hunter2@monitor.example',
+    ])('rejects HEARTBEAT_URL %p without repeating it', (value) => {
+      const parse = () => parseEnv({ ...base, HEARTBEAT_URL: value });
+
+      expect(parse).toThrow('HEARTBEAT_URL');
+      expect(parse).not.toThrow('monitor.example');
     });
   });
 });

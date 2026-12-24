@@ -4,7 +4,9 @@ import {
   DEFAULT_RECOVERY_QUIET_SEC,
   DEFAULT_RECOVERY_SUCCESSES,
 } from '../alerts/source-state.js';
+import { isCompanyCode } from '../domain/code.js';
 import { MOCK_FAULTS } from '../providers/mock.provider.js';
+import { DEFAULT_PROBE_INTERVAL_MIN } from '../providers/probes.js';
 import {
   DEFAULT_BREAKER_FAILURES,
   DEFAULT_BREAKER_PAUSE_SEC,
@@ -21,6 +23,13 @@ function holdsCredentials(value: string): boolean {
   const url = URL.parse(value);
   return !!(url?.username || url?.password);
 }
+
+const httpUrl = optional(
+  z
+    .url({ protocol: /^https?$/, error: 'must be an http or https URL' })
+    // `fetch` refuses such an address.
+    .refine((url) => !holdsCredentials(url), 'must not hold credentials'),
+);
 
 const variables = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
@@ -84,12 +93,7 @@ const variables = z.object({
     .max(600_000)
     .default(DEFAULT_REQUEST_DEADLINE_MS),
   // Where alerts are posted (docs/alerts-contract.md); none are sent without it.
-  ALERT_WEBHOOK_URL: optional(
-    z
-      .url({ protocol: /^https?$/, error: 'must be an http or https URL' })
-      // `fetch` refuses such an address.
-      .refine((url) => !holdsCredentials(url), 'must not hold credentials'),
-  ),
+  ALERT_WEBHOOK_URL: httpUrl,
   // Signs the alerts, so that the receiver can tell they are from here.
   ALERT_WEBHOOK_SECRET: optional(
     z.string().min(16, 'must be at least 16 characters'),
@@ -101,6 +105,19 @@ const variables = z.object({
     .min(1)
     .max(10_080)
     .default(DEFAULT_ALERT_REMINDER_MIN),
+  // A company which every source has data about; no probes without it (D-5).
+  PROBE_CODE: optional(
+    z.string().refine(isCompanyCode, 'must be 8 or 10 digits'),
+  ),
+  // Each probe wakes the database (D-19).
+  PROBE_INTERVAL_MIN: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(10_080)
+    .default(DEFAULT_PROBE_INTERVAL_MIN),
+  // Called once a minute while all is well; an external monitor misses it (D-6).
+  HEARTBEAT_URL: httpUrl,
   // Break a mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
   MOCK_REQUESTS_FAULT: z.enum(MOCK_FAULTS).default('none'),

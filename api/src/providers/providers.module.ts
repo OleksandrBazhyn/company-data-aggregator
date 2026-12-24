@@ -23,6 +23,7 @@ import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
 } from './provider.interface.js';
+import { ContentCheck, Probes } from './probes.js';
 
 type ProviderFactory = (
   config: ConfigService<Env, true>,
@@ -48,6 +49,7 @@ function createProviders(
   prisma: PrismaService,
   metrics: MetricsService,
   states: SourceStateService,
+  probes: Probes,
 ): CompanyDataProvider[] {
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
@@ -57,6 +59,7 @@ function createProviders(
     pauseMs: config.get('BREAKER_PAUSE_SEC', { infer: true }) * 1000,
   };
   const deadlineMs = config.get('REQUEST_DEADLINE_MS', { infer: true });
+  const probeCode = config.get('PROBE_CODE', { infer: true });
 
   const providers = [...names].map((name) => {
     const create = AVAILABLE.get(name);
@@ -67,7 +70,8 @@ function createProviders(
       );
     }
     states.register(name);
-    const guarded = new BreakerProvider(create(config), {
+    const checked = new ContentCheck(create(config), probeCode);
+    const guarded = new BreakerProvider(checked, {
       ...breaker,
       onCall: (response, durationMs, current) => {
         metrics.sourceCall(name, response, durationMs);
@@ -83,6 +87,7 @@ function createProviders(
     const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
     const source = new SnapshotProvider(retried, snapshots);
+    probes.add(source);
     return new DeadlineProvider(
       new SingleFlightProvider(new CachedProvider(source, cache)),
       source,
@@ -101,12 +106,22 @@ function createProviders(
   imports: [MetricsModule, AlertsModule],
   providers: [
     {
+      provide: Probes,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) =>
+        new Probes(
+          config.get('PROBE_CODE', { infer: true }),
+          config.get('PROBE_INTERVAL_MIN', { infer: true }) * 60_000,
+        ),
+    },
+    {
       provide: COMPANY_PROVIDERS,
       inject: [
         ConfigService,
         PrismaService,
         MetricsService,
         SourceStateService,
+        Probes,
       ],
       useFactory: createProviders,
     },

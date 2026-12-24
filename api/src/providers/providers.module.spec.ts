@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { parseEnv } from '../config/env.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -15,6 +15,7 @@ import {
   DEFAULT_PROVIDER_TIMEOUT_MS,
   type ProviderResponse,
 } from './provider.interface.js';
+import { FIRST_PROBE_DELAY_MS } from './probes.js';
 import { ProvidersModule } from './providers.module.js';
 
 // No database in unit tests: an empty table.
@@ -30,7 +31,10 @@ const sourceStatus = {
 const sourceTransition = {
   create: jest.fn((_args: { data: object }) => Promise.resolve()),
 };
-const outboxEvent = { create: () => Promise.resolve() };
+const outboxEvent = {
+  create: () => Promise.resolve(),
+  findMany: () => Promise.resolve([]),
+};
 const $transaction = (queries: Promise<unknown>[]) => Promise.all(queries);
 
 // Goes through the real ConfigModule, so the parsed array is what gets injected.
@@ -47,7 +51,12 @@ async function load(
   Object.assign(process.env, breaker);
   process.env['DATABASE_URL'] = 'postgresql://u:p@localhost:5432/db';
 
-  const moduleRef = await Test.createTestingModule({
+  const moduleRef = await compile();
+  return moduleRef.get(COMPANY_PROVIDERS);
+}
+
+function compile(): Promise<TestingModule> {
+  return Test.createTestingModule({
     imports: [
       ConfigModule.forRoot({
         isGlobal: true,
@@ -67,8 +76,6 @@ async function load(
       $transaction,
     })
     .compile();
-
-  return moduleRef.get(COMPANY_PROVIDERS);
 }
 
 describe('ProvidersModule', () => {
@@ -278,6 +285,137 @@ describe('ProvidersModule', () => {
         codes.map(() => 'failed'),
       );
       expect(source).toHaveBeenCalledTimes(DEFAULT_PROVIDER_CONCURRENCY);
+    });
+  });
+
+  describe('probes', () => {
+    const at = '2026-01-01T00:00:00.000Z';
+    const empty: ProviderResponse = {
+      status: 'found',
+      fetchedAt: at,
+      data: { licenses: [], certificates: [] },
+    };
+    const full: ProviderResponse = {
+      status: 'found',
+      fetchedAt: at,
+      data: { name: 'Demo-company' },
+    };
+    let moduleRef: TestingModule;
+    let source: jest.Spied<MockProvider['fetch']>;
+    let save: jest.Spied<() => Promise<void>>;
+
+    const changes = () =>
+      sourceTransition.create.mock.calls.map(
+        ([{ data }]) => (data as { to: string }).to,
+      );
+
+    async function start(env: Record<string, string> = {}) {
+      Object.assign(process.env, { PROBE_CODE: '12345678', ...env });
+      process.env['PROVIDERS'] = 'mock';
+      process.env['DATABASE_URL'] = 'postgresql://u:p@localhost:5432/db';
+      moduleRef = await compile();
+      await moduleRef.init();
+      return moduleRef.get<CompanyDataProvider[]>(COMPANY_PROVIDERS)[0]!;
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+      jest.spyOn(Logger.prototype, 'warn').mockReturnValue();
+      sourceTransition.create.mockClear();
+      save = jest.spyOn(providerSnapshot, 'upsert');
+      source = jest
+        .spyOn(MockProvider.prototype, 'fetch')
+        .mockResolvedValue(empty);
+    });
+
+    afterEach(async () => {
+      await moduleRef.close();
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+      delete process.env['PROBE_CODE'];
+      delete process.env['RECOVERY_QUIET_SEC'];
+      delete process.env['PROBE_INTERVAL_MIN'];
+      delete process.env['REQUEST_DEADLINE_MS'];
+    });
+
+    it.each([
+      ['an empty success', empty],
+      ['not_found', { status: 'not_found', fetchedAt: at } as const],
+    ])('degrades a source which answers %s', async (_, response) => {
+      source.mockResolvedValue(response);
+      await start();
+
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS - 1);
+      expect(source).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(source.mock.calls).toEqual([['12345678', expect.anything()]]);
+      expect(changes()).toEqual(['DEGRADED']);
+    });
+
+    it('asks past the cache and keeps nothing of the answer', async () => {
+      source.mockResolvedValue(full);
+      const provider = await start();
+      await provider.fetch('12345678');
+      await jest.advanceTimersByTimeAsync(0);
+      save.mockClear();
+
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS);
+
+      expect(source).toHaveBeenCalledTimes(2);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('lets no snapshot stand in once a probe finds our key rejected', async () => {
+      jest.spyOn(providerSnapshot, 'findUnique').mockResolvedValue({
+        data: { name: 'Demo-company' },
+        fetchedAt: new Date('2025-12-31T23:00:00Z'),
+      } as never);
+      source.mockResolvedValue(httpFailure(401));
+      const provider = await start({ REQUEST_DEADLINE_MS: '300' });
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS);
+      source.mockReturnValue(new Promise(() => undefined));
+
+      const answer = provider.fetch('87654321');
+      await jest.advanceTimersByTimeAsync(300);
+
+      await expect(answer).resolves.toMatchObject({
+        status: 'failed',
+        reason: 'timeout',
+      });
+      await jest.advanceTimersByTimeAsync(
+        2 * DEFAULT_PROVIDER_TIMEOUT_MS + RETRY_BASE_DELAY_MS,
+      );
+    });
+
+    it('recovers a source without any traffic', async () => {
+      await start({ PROBE_INTERVAL_MIN: '1', RECOVERY_QUIET_SEC: '1' });
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS);
+      source.mockResolvedValue(full);
+
+      await jest.advanceTimersByTimeAsync(2 * 60_000);
+      expect(changes()).toEqual(['DEGRADED']);
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(changes()).toEqual(['DEGRADED', 'HEALTHY']);
+    });
+
+    it('asks nothing without a probe code', async () => {
+      await start({ PROBE_CODE: '' });
+
+      await jest.advanceTimersByTimeAsync(2 * 60 * 60_000);
+
+      expect(source).not.toHaveBeenCalled();
+    });
+
+    it('stops on shutdown', async () => {
+      await start({ PROBE_INTERVAL_MIN: '1' });
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS);
+
+      await moduleRef.close();
+      await jest.advanceTimersByTimeAsync(60 * 60_000);
+
+      expect(source).toHaveBeenCalledTimes(1);
     });
   });
 

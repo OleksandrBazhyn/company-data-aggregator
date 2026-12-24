@@ -16,6 +16,9 @@ const EVENT_TTL_MS = 86_400_000;
 /** Longer than a request and the write of its outcome take. */
 const CLAIM_MS = 30_000;
 
+/** Every step of a run is bounded by timeouts far shorter than this. */
+const STUCK_MS = 60_000;
+
 /** Resolves to `null` once the receiver accepts, and otherwise to why not. */
 export type Send = (event: OutboxRow, at: Date) => Promise<string | null>;
 
@@ -83,6 +86,10 @@ export class OutboxSender
   private stopped = false;
   /** Runs in a row which the database has failed. */
   private broken = 0;
+  /** From a failed run until the database has answered a read again. */
+  private unreachable = false;
+  /** When the run in progress took its latest step. */
+  private steppedAt = 0;
   /**
    * A request may wake the sender; a run and its timers must not keep the
    * context of that request, whose id would mark their log lines.
@@ -107,6 +114,17 @@ export class OutboxSender
     await this.running;
   }
 
+  /**
+   * `false` after a run which the database failed, until it answers a read
+   * again, or while a run hangs; always `true` without a receiver.
+   */
+  alive(): boolean {
+    const stuck =
+      this.running !== undefined &&
+      this.now().getTime() - this.steppedAt > STUCK_MS;
+    return !this.unreachable && !stuck;
+  }
+
   /** Never waits and never throws: an event has been written. */
   wake(): void {
     if (!this.send || this.stopped) return;
@@ -127,6 +145,7 @@ export class OutboxSender
         next = await this.drain(send);
         this.broken = 0;
       } catch (error) {
+        this.unreachable = true;
         next = this.now().getTime() + pause(this.broken);
         // Once for an outage. Without the message, which may quote the data.
         if (!this.broken) {
@@ -148,7 +167,9 @@ export class OutboxSender
   /** Sends all that is due; returns when there will be something to do. */
   private async drain(send: Send): Promise<number | undefined> {
     while (!this.stopped) {
+      this.steppedAt = this.now().getTime();
       const rows = await this.store.pending();
+      this.unreachable = false;
       if (this.stopped) break;
       const now = this.now();
       const expired = rows.filter(
@@ -208,6 +229,7 @@ export class OutboxSender
     const times: number[] = [];
     let written = false;
     for (const source of this.reminders.sources) {
+      this.steppedAt = this.now().getTime();
       await this.store.whileDown(source, (last) => {
         if (!last || last.nextAttemptAt) return undefined;
         const now = this.now();
