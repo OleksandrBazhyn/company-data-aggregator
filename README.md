@@ -26,9 +26,11 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Each source is `healthy`, `degraded`, `down` or `auth_failed`; it gets worse at once and is healthy again only after 3 successes in a row and 5 minutes without a failure. The state and the history of changes are kept in Postgres and shown in `/metrics` and the log | [`source-state.spec.ts`](api/src/alerts/source-state.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts), [break a source](#break-a-source) |
 | Every change of state, and every start, leaves an alert event in Postgres, written in one transaction with the change, so a restart does not lose it | [`alert-event.spec.ts`](api/src/alerts/alert-event.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts) |
 | The events are posted to a webhook, signed, and retried with growing pauses for up to a day; a source which stays `down` is announced again every hour; two senders do not post one event twice; the database is not polled | [`outbox-sender.spec.ts`](api/src/alerts/outbox-sender.spec.ts), [`webhook.e2e-spec.ts`](api/test/webhook.e2e-spec.ts), [contract](docs/alerts-contract.md), [receive the alerts](#receive-the-alerts) |
+| With `PROBE_CODE` set, every source is asked for that company every hour (a setting), past the cache; "not found" or an empty answer makes it `degraded`, and a source can recover without traffic | [`probes.spec.ts`](api/src/providers/probes.spec.ts), [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts), [probes and heartbeat](#probes-and-heartbeat) |
+| With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
 | The mock source can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts and the heartbeat, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI, public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -114,6 +116,12 @@ node -e 'require("node:http").createServer((q, s) => { let b = ""; q.on("data", 
 ```
 
 Set `ALERT_WEBHOOK_URL=http://127.0.0.1:8080`, any `ALERT_WEBHOOK_SECRET` of 16 characters or more and `MOCK_FAULT=server_error` in `api/.env`, run the API on the host (`npm run start:dev` in `api/`, with `docker compose up -d db`) and ask for three companies. The receiver gets `service.started`, then `source.down`. Stop it first and the events arrive after it is back, with the same `X-Event-Id`.
+
+### Probes and heartbeat
+
+`PROBE_CODE` is a company which every enabled source has data about; with the mock, any code but the two reserved ones. The first probe runs 10 s after the start, then one every `PROBE_INTERVAL_MIN` (60). With `MOCK_FAULT=empty`, or `PROBE_CODE=00000000` and the mock working, the source turns `degraded` with no request at all. A source recovers after 3 successful calls, so by probes alone that takes three intervals.
+
+To let the database sleep, the heartbeat goes by the last operation the service happened to make, so a database which fails while the service is idle is noticed only at the next request or probe. Once an operation has failed, the heartbeat asks the database before each call, so the calls come back within a minute or two of the database, traffic or not.
 
 ## Development
 

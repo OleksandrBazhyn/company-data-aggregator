@@ -114,6 +114,18 @@ export class SnapshotProvider implements CompanyDataProvider {
     }
   }
 
+  /**
+   * Asks the source past the snapshots: nothing of the answer is kept, except
+   * what it says about our access. A rejection is left to the caller, who knows
+   * what of it may be logged.
+   */
+  async probe(code: string): Promise<ProviderResponse> {
+    const call = ++this.calls;
+    const response = await this.provider.fetch(code);
+    this.noteAccess(response, call);
+    return response;
+  }
+
   /** Starts to read a snapshot for a source that has not answered yet. */
   standIn(code: string, failure: ProviderFailure): PreparedSnapshot {
     // One hold for the read, one until the caller is done with the answer.

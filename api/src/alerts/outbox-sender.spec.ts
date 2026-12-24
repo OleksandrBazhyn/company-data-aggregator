@@ -378,6 +378,95 @@ describe('OutboxSender', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  describe('alive', () => {
+    it('is alive without a receiver: there is nothing to deliver', () => {
+      const service = new OutboxSender(db.store, undefined, {
+        sources: ['demo'],
+        reminderMs: HOUR,
+      });
+
+      expect(service.alive()).toBe(true);
+    });
+
+    it('is not while the database is away, and is again once it is back', async () => {
+      db.store.pending.mockRejectedValueOnce(new Error());
+      const service = await start();
+      expect(service.alive()).toBe(false);
+
+      await pass(10 * SECOND);
+
+      expect(service.alive()).toBe(true);
+    });
+
+    it('is again after the first read which works, not only at the end of the run', async () => {
+      db.store.pending.mockRejectedValueOnce(new Error());
+      db.add();
+      const service = await start(
+        sender(() => new Promise((done) => setTimeout(() => done(null), 5000))),
+      );
+      expect(service.alive()).toBe(false);
+
+      // The retry reads, and its request is still in flight.
+      await pass(10 * SECOND);
+
+      expect(service.alive()).toBe(true);
+      await pass(5 * SECOND);
+    });
+
+    it('is not while a later step fails, however well the reads go', async () => {
+      db.add();
+      db.store.claim.mockRejectedValue(new Error());
+      const service = await start();
+      expect(service.alive()).toBe(false);
+
+      await pass(10 * SECOND);
+      expect(service.alive()).toBe(false);
+      // The pauses still grow: 10 s, then a minute.
+      await pass(59 * SECOND);
+      expect(db.store.claim).toHaveBeenCalledTimes(2);
+      await pass(SECOND);
+      expect(db.store.claim).toHaveBeenCalledTimes(3);
+    });
+
+    it('is alive while the receiver refuses: the sender does its work', async () => {
+      answer = 'HTTP 503';
+      db.add();
+
+      const service = await start();
+
+      expect(service.alive()).toBe(true);
+    });
+
+    it('is not once a run has made no step for a minute', async () => {
+      db.store.pending.mockReturnValueOnce(new Promise(() => {}));
+      const service = new OutboxSender(db.store, send, {
+        sources: ['demo'],
+        reminderMs: HOUR,
+      });
+      service.onApplicationBootstrap();
+
+      await pass(MINUTE);
+      expect(service.alive()).toBe(true);
+      await pass(1);
+
+      expect(service.alive()).toBe(false);
+    });
+
+    it('stays alive over a long run which keeps stepping', async () => {
+      for (let i = 0; i < 20; i += 1) db.add({ source: null });
+      const service = await start(
+        sender(
+          () => new Promise((done) => setTimeout(() => done(null), 5 * SECOND)),
+        ),
+      );
+
+      await pass(90 * SECOND);
+
+      expect(service.alive()).toBe(true);
+      await pass(10 * SECOND);
+    });
+  });
+
   describe('reminders of a source that is down', () => {
     it('repeats the event every hour, with a new id, until it recovers', async () => {
       db.down.add('demo');
