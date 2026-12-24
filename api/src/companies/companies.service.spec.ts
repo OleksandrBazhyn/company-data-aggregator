@@ -8,6 +8,8 @@ import type {
   ProviderResult,
 } from '../providers/provider.interface.js';
 import { CompaniesService } from './companies.service.js';
+import type { CompanyRecorder } from './company-recorder.js';
+import type { CompanyRecord } from './company-store.js';
 
 const CODE = '12345678';
 const fetchedAt = '2026-12-12T00:00:00.000Z';
@@ -44,8 +46,16 @@ const broken: CompanyDataProvider = {
   fetch: () => Promise.reject(new Error('bug in the provider')),
 };
 
+const service = (
+  providers: CompanyDataProvider[],
+  record: (entry: CompanyRecord) => void = () => {},
+) =>
+  new CompaniesService(providers, new MetricsService(), {
+    record,
+  } as CompanyRecorder);
+
 const lookup = (...providers: CompanyDataProvider[]) =>
-  new CompaniesService(providers, new MetricsService()).lookup(CODE);
+  service(providers).lookup(CODE);
 
 describe('CompaniesService.lookup', () => {
   describe('when there is no data', () => {
@@ -77,10 +87,7 @@ describe('CompaniesService.lookup', () => {
         .fn<CompanyDataProvider['fetch']>()
         .mockResolvedValue(found({}));
 
-      await new CompaniesService(
-        [{ ...fake('a', unknown), fetch }],
-        new MetricsService(),
-      ).lookup(CODE, {
+      await service([{ ...fake('a', unknown), fetch }]).lookup(CODE, {
         refresh,
       });
 
@@ -324,10 +331,9 @@ describe('CompaniesService.lookup', () => {
     });
 
     it('drops stale requests for a consumer that takes no stale data', async () => {
-      const result = await new CompaniesService(
-        [main, auxiliary(stale)],
-        new MetricsService(),
-      ).lookup(CODE, { stale: false });
+      const result = await service([main, auxiliary(stale)]).lookup(CODE, {
+        stale: false,
+      });
 
       expect(result.certificates[0]).not.toHaveProperty('phone');
       expect(result.sources['aux']).toMatchObject({ status: 'failed' });
@@ -469,7 +475,7 @@ describe('CompaniesService.lookup', () => {
         stale: { errorClass: 'blocked', reason: 'auth' },
       };
       const without = (...providers: CompanyDataProvider[]) =>
-        new CompaniesService(providers, new MetricsService()).lookup(CODE, {
+        service(providers).lookup(CODE, {
           stale: false,
         });
 
@@ -646,5 +652,154 @@ describe('CompaniesService.lookup', () => {
       ]);
       expect(result.vat).toEqual({ isPayer: false });
     });
+  });
+});
+
+// What is stored outlives the answer, so only fresh data of a live call is (D-19).
+describe('What CompaniesService.lookup records', () => {
+  const certificate = (serial: string) => ({
+    serial,
+    name: 'Тестовий Підписант',
+    type: 'Підпис',
+    crypt: 'SIGN' as const,
+    status: 'ACTIVE' as const,
+    startDate: '2026-01-10',
+    endDate: FUTURE,
+  });
+
+  async function recorded(...providers: CompanyDataProvider[]) {
+    const records: CompanyRecord[] = [];
+    await service(providers, (entry) => records.push(entry))
+      .lookup(CODE)
+      .catch(() => undefined);
+    return records;
+  }
+
+  it('records what each source said, under its name', async () => {
+    const data = {
+      name: 'Демо-компанія',
+      vat: { isPayer: false },
+      certificates: [certificate('a-1')],
+    };
+    const other = { certificates: [certificate('b-1')] };
+
+    expect(
+      await recorded(fake('a', found(data)), fake('b', found(other))),
+    ).toEqual([
+      { code: CODE, source: 'a', fetchedAt, data },
+      { code: CODE, source: 'b', fetchedAt, data: other },
+    ]);
+  });
+
+  it('records the certificates as enriched, but no requests', async () => {
+    const auxiliary: CompanyDataProvider = {
+      ...fake(
+        'aux',
+        found({
+          certificateRequests: [
+            {
+              person: 'Тестовий Підписант',
+              submittedAt: '2026-01-01',
+              phone: '+380000000000',
+            },
+          ],
+        }),
+      ),
+      role: 'auxiliary',
+    };
+
+    const records = await recorded(
+      fake('a', found({ certificates: [certificate('a-1')] })),
+      fake('b', found({ certificates: [certificate('b-1')] })),
+      auxiliary,
+    );
+
+    expect(records.map((r) => [r.source, r.data.certificates])).toMatchObject([
+      ['a', [{ serial: 'a-1', phone: '+380000000000' }]],
+      ['b', [{ serial: 'b-1', phone: '+380000000000' }]],
+    ]);
+    expect(records.some((r) => 'certificateRequests' in r.data)).toBe(false);
+  });
+
+  // Contacts of an earlier time must not pass for what was just said.
+  it('does not record what only stale requests tell', async () => {
+    const requests = found({
+      certificateRequests: [
+        {
+          person: 'Тестовий Підписант',
+          submittedAt: '2026-01-01',
+          phone: '+380000000000',
+          ipn: '0000000000',
+          adminReg: 'Демо-адміністратор',
+        },
+      ],
+    }) as Extract<ProviderResponse, { status: 'found' }>;
+    const auxiliary: CompanyDataProvider = {
+      ...fake('aux', {
+        ...requests,
+        stale: { errorClass: 'transient', reason: 'network' },
+      }),
+      role: 'auxiliary',
+    };
+    const records: CompanyRecord[] = [];
+
+    const response = await service(
+      [fake('a', found({ certificates: [certificate('a-1')] })), auxiliary],
+      (entry) => records.push(entry),
+    ).lookup(CODE);
+
+    expect(response.certificates[0]).toHaveProperty('phone');
+    expect(records[0]?.data.certificates).toEqual([certificate('a-1')]);
+  });
+
+  // Otherwise the stored name would change with whichever source was asked.
+  it('records the name the response gives, not the own one', async () => {
+    const cached = {
+      ...found({ name: 'Демо-перша' }),
+      cached: true,
+    } as ProviderResponse;
+
+    const records = await recorded(
+      fake('a', cached),
+      fake('b', found({ name: 'Демо-друга' })),
+      fake('c', found({ vat: { isPayer: false } })),
+    );
+
+    expect(records.map((r) => [r.source, r.data.name])).toEqual([
+      ['b', 'Демо-перша'],
+      ['c', undefined],
+    ]);
+  });
+
+  it.each([
+    ['cached', { ...found({ name: 'x' }), cached: true }],
+    [
+      'stale',
+      {
+        ...found({ name: 'x' }),
+        stale: { errorClass: 'transient', reason: 'network' },
+      },
+    ],
+    ['not_found', notFound],
+    ['unknown', unknown],
+    ['failed', failed],
+  ] as [string, ProviderResponse][])(
+    'records nothing of a %s answer',
+    async (_, response) => {
+      expect(await recorded(fake('a', response))).toEqual([]);
+    },
+  );
+
+  it('leaves out the categories a partial answer could not give', async () => {
+    const records = await recorded(
+      fake('a', {
+        status: 'found',
+        fetchedAt,
+        data: { name: 'Демо-компанія', licenses: [], vat: { isPayer: false } },
+        unavailable: ['licenses', 'vat'],
+      }),
+    );
+
+    expect(records.map((r) => r.data)).toEqual([{ name: 'Демо-компанія' }]);
   });
 });

@@ -8,6 +8,7 @@ import type { App } from 'supertest/types.js';
 import { ServiceStart } from '../src/alerts/service-start.js';
 import { SourceStateService } from '../src/alerts/source-state.service.js';
 import { AppModule } from '../src/app.module.js';
+import { CompanyRecorder } from '../src/companies/company-recorder.js';
 import { type Env, parseEnv } from '../src/config/env.js';
 import {
   LOG_DESTINATION,
@@ -42,6 +43,9 @@ describe('Origin and deadline (e2e)', () => {
       .useFactory(memorySourceState)
       .overrideProvider(ServiceStart)
       .useValue({})
+      // Its rows are the business of `persistence.e2e-spec.ts`.
+      .overrideProvider(CompanyRecorder)
+      .useValue({ record: () => undefined })
       .overrideProvider(LOG_DESTINATION)
       .useValue({ write: (line: string) => (output += line) })
       .compile();
