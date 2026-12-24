@@ -3,6 +3,7 @@ import { Global, Injectable, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { PrismaPg } from '@prisma/adapter-pg';
+import pg from 'pg';
 import { PrismaModule } from './prisma.module.js';
 import type { Env } from '../config/env.js';
 import {
@@ -63,6 +64,36 @@ describe('PrismaService', () => {
 
     expect(error).toBeDefined();
     expect(String(error)).not.toContain('hunter2');
+    await service.$disconnect();
+  });
+
+  // The heartbeat goes by it, instead of asking the database itself (D-19).
+  it('knows whether the last operation failed', async () => {
+    const service = createService();
+    expect(service.lastOperationFailed).toBe(false);
+
+    await expect(service.$queryRaw`SELECT 1`).rejects.toThrow();
+    expect(service.lastOperationFailed).toBe(true);
+
+    jest
+      .spyOn(pg.Pool.prototype, 'query')
+      .mockImplementation(() =>
+        Promise.resolve({ fields: [], rows: [], rowCount: 0 }),
+      );
+    await service.ping();
+    expect(service.lastOperationFailed).toBe(false);
+
+    await service.$disconnect();
+  });
+
+  it('counts a transaction which cannot begin as a failed operation', async () => {
+    const service = createService();
+
+    await expect(
+      service.$transaction((tx) => tx.$queryRaw`SELECT 1`),
+    ).rejects.toThrow();
+
+    expect(service.lastOperationFailed).toBe(true);
     await service.$disconnect();
   });
 

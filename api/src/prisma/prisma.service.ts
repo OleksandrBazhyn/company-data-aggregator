@@ -5,8 +5,8 @@ import {
 } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { ConfigService } from '@nestjs/config';
-import { PrismaPg } from '@prisma/adapter-pg';
 import type { Env } from '../config/env.js';
+import { WatchedPrismaPg } from './watched-adapter.js';
 
 /**
  * The client gives up on a silent query. No `statement_timeout`: it is a startup
@@ -28,11 +28,23 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnApplicationShutdown
 {
+  private readonly adapter: WatchedPrismaPg;
+
   constructor(configService: ConfigService<Env, true>) {
-    const adapter = new PrismaPg(
+    const adapter = new WatchedPrismaPg(
       poolConfig(configService.get('DATABASE_URL', { infer: true })),
     );
     super({ adapter });
+    this.adapter = adapter;
+  }
+
+  get lastOperationFailed(): boolean {
+    return this.adapter.lastOperationFailed;
+  }
+
+  /** The cheapest way to learn whether the database answers. */
+  async ping(): Promise<void> {
+    await this.$queryRaw`SELECT 1`;
   }
 
   async onModuleInit(): Promise<void> {

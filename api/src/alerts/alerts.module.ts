@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Heartbeat } from './heartbeat.js';
 import { OutboxSender } from './outbox-sender.js';
 import { PrismaOutboxStore } from './prisma-outbox-store.js';
 import { PrismaSourceStateStore } from './prisma-source-state-store.js';
@@ -56,6 +57,20 @@ import { postWebhook } from './webhook.js';
       inject: [PrismaService, OutboxSender],
       useFactory: (prisma: PrismaService, sender: OutboxSender) =>
         new ServiceStart(prisma, undefined, () => sender.wake()),
+    },
+    {
+      provide: Heartbeat,
+      inject: [ConfigService, PrismaService, OutboxSender],
+      useFactory: (
+        config: ConfigService<Env, true>,
+        prisma: PrismaService,
+        sender: OutboxSender,
+      ) =>
+        new Heartbeat(
+          config.get('HEARTBEAT_URL', { infer: true }),
+          prisma,
+          sender,
+        ),
     },
   ],
   exports: [SourceStateService],
