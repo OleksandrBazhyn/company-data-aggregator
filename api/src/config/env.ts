@@ -40,7 +40,7 @@ const variables = z.object({
   // Comma-separated names of the enabled data providers.
   PROVIDERS: z
     .string()
-    .default('mock')
+    .default('mock,mock-requests')
     .transform((value) =>
       value
         .split(',')
@@ -101,8 +101,9 @@ const variables = z.object({
     .min(1)
     .max(10_080)
     .default(DEFAULT_ALERT_REMINDER_MIN),
-  // Breaks the mock provider on purpose, to see how the service copes.
+  // Break a mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
+  MOCK_REQUESTS_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
 
 const envSchema = variables.refine(

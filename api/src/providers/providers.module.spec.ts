@@ -76,6 +76,7 @@ describe('ProvidersModule', () => {
     PROVIDERS: process.env['PROVIDERS'],
     DATABASE_URL: process.env['DATABASE_URL'],
     MOCK_FAULT: process.env['MOCK_FAULT'],
+    MOCK_REQUESTS_FAULT: process.env['MOCK_REQUESTS_FAULT'],
     BREAKER_FAILURES: process.env['BREAKER_FAILURES'],
     BREAKER_PAUSE_SEC: process.env['BREAKER_PAUSE_SEC'],
     REQUEST_DEADLINE_MS: process.env['REQUEST_DEADLINE_MS'],
@@ -92,6 +93,33 @@ describe('ProvidersModule', () => {
     const providers = await load(' mock, mock ');
 
     expect(providers.map((p) => p.name)).toEqual(['mock']);
+  });
+
+  it('builds the auxiliary mock next to the main one', async () => {
+    const providers = await load('mock,mock-requests');
+
+    expect(providers.map((p) => [p.name, p.role])).toEqual([
+      ['mock', 'primary'],
+      ['mock-requests', 'auxiliary'],
+    ]);
+  });
+
+  it('fails on startup with auxiliary providers only', async () => {
+    await expect(load('mock-requests')).rejects.toThrow(
+      /PROVIDERS.*not auxiliary/,
+    );
+  });
+
+  it('breaks only the auxiliary mock with MOCK_REQUESTS_FAULT', async () => {
+    process.env['MOCK_REQUESTS_FAULT'] = 'forbidden';
+    const [main, auxiliary] = await load('mock,mock-requests');
+
+    await expect(main!.fetch('12345678')).resolves.toMatchObject({
+      status: 'found',
+    });
+    await expect(auxiliary!.fetch('12345678')).resolves.toMatchObject({
+      errorClass: 'blocked',
+    });
   });
 
   it('fails on startup for an unknown provider', async () => {

@@ -1,3 +1,4 @@
+import type { CertificateRequest } from '../domain/enrich.js';
 import type { Certificate, License, VatInfo } from '../domain/types.js';
 import { httpFailure } from './http-failure.js';
 import type {
@@ -6,6 +7,8 @@ import type {
   FetchOptions,
   ProviderFailure,
   ProviderResponse,
+  ProviderResult,
+  ProviderRole,
 } from './provider.interface.js';
 
 export const MOCK_FAULTS = [
@@ -49,17 +52,15 @@ export interface MockOptions {
   fault?: MockFault;
 }
 
-/** Deterministic fictitious data: the same code always gives the same company. */
-export class MockProvider implements CompanyDataProvider {
-  readonly name = 'mock';
-  readonly categories: readonly DataCategory[] = [
-    'name',
-    'licenses',
-    'certificates',
-    'vat',
-  ];
+/**
+ * What the mock sources share: the delay, the faults and the reserved codes.
+ * The data is fictitious and deterministic: the same code gives the same company.
+ */
+abstract class MockSource implements CompanyDataProvider {
+  abstract readonly name: string;
+  abstract readonly categories: readonly DataCategory[];
+  abstract readonly role: ProviderRole;
   readonly ttl = { freshSec: 600, staleSec: 86400 };
-  readonly role = 'primary';
 
   private readonly now: () => Date;
   private readonly delayMs: number | undefined;
@@ -74,6 +75,12 @@ export class MockProvider implements CompanyDataProvider {
     this.delayMs = delayMs;
     this.fault = fault;
   }
+
+  protected abstract data(
+    code: string,
+    seed: number,
+    now: Date,
+  ): ProviderResult;
 
   async fetch(
     code: string,
@@ -103,15 +110,39 @@ export class MockProvider implements CompanyDataProvider {
     const fetchedAt = now.toISOString();
     if (code === '00000000') return { status: 'not_found', fetchedAt };
 
+    return { status: 'found', fetchedAt, data: this.data(code, seed, now) };
+  }
+}
+
+export class MockProvider extends MockSource {
+  readonly name = 'mock';
+  readonly categories: readonly DataCategory[] = [
+    'name',
+    'licenses',
+    'certificates',
+    'vat',
+  ];
+  readonly role = 'primary';
+
+  protected data(code: string, seed: number, now: Date): ProviderResult {
     return {
-      status: 'found',
-      fetchedAt,
-      data: {
-        name: `Demo-company ${code}`,
-        licenses: licenses(code, now),
-        certificates: certificates(code, seed, now),
-        vat: vat(seed),
-      },
+      name: `Demo-company ${code}`,
+      licenses: licenses(code, now),
+      certificates: certificates(code, seed, now),
+      vat: vat(seed),
+    };
+  }
+}
+
+/** The requests behind the certificates of `MockProvider`, with the contacts. */
+export class MockRequestsProvider extends MockSource {
+  readonly name = 'mock-requests';
+  readonly categories: readonly DataCategory[] = ['certificateRequests'];
+  readonly role = 'auxiliary';
+
+  protected data(code: string, seed: number, now: Date): ProviderResult {
+    return {
+      certificateRequests: certificates(code, seed, now).map(requestOf),
     };
   }
 }
@@ -193,12 +224,21 @@ function certificates(code: string, seed: number, now: Date): Certificate[] {
     ipn: '0000000000',
     adminReg: 'Демо-адміністратор',
     email: `signer${index}@example.com`,
-    phone: '+380000000000',
-    address: 'вул. Вигадана, 1',
-    city: 'Демо-місто',
   });
 
   return [make(1, 200), make(2, 20), make(3, -15), make(4, 100, 'REVOKED')];
+}
+
+// Filed a week before the issue, so that answers of different days still match.
+function requestOf({ name, type, startDate }: Certificate): CertificateRequest {
+  return {
+    person: name,
+    submittedAt: day(new Date(startDate!), -7),
+    keyType: type,
+    phone: '+380000000000',
+    address: 'вул. Вигадана, 1',
+    city: 'Демо-місто',
+  };
 }
 
 function vat(seed: number): VatInfo {

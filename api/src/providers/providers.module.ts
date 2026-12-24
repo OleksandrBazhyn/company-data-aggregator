@@ -18,7 +18,7 @@ import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
 import { RetryProvider } from '../resilience/retry-provider.js';
 import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
 import { SnapshotProvider } from '../resilience/snapshot-provider.js';
-import { MockProvider } from './mock.provider.js';
+import { MockProvider, MockRequestsProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -33,6 +33,13 @@ const AVAILABLE = new Map<string, ProviderFactory>([
     'mock',
     (config) =>
       new MockProvider({ fault: config.get('MOCK_FAULT', { infer: true }) }),
+  ],
+  [
+    'mock-requests',
+    (config) =>
+      new MockRequestsProvider({
+        fault: config.get('MOCK_REQUESTS_FAULT', { infer: true }),
+      }),
   ],
 ]);
 
@@ -51,7 +58,7 @@ function createProviders(
   };
   const deadlineMs = config.get('REQUEST_DEADLINE_MS', { infer: true });
 
-  return [...names].map((name) => {
+  const providers = [...names].map((name) => {
     const create = AVAILABLE.get(name);
     if (!create) {
       const known = [...AVAILABLE.keys()].join(', ');
@@ -82,6 +89,12 @@ function createProviders(
       deadlineMs,
     );
   });
+
+  // Alone they would find no company at all.
+  if (providers.every((provider) => provider.role === 'auxiliary')) {
+    throw new Error('PROVIDERS must name a provider that is not auxiliary');
+  }
+  return providers;
 }
 
 @Module({

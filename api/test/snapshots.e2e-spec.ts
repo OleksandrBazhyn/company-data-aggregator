@@ -28,7 +28,11 @@ describe('Snapshots after a restart (e2e)', () => {
   async function start(fault: MockFault = 'none') {
     await app?.close();
     // The environment is read once, when AppModule is imported.
-    const env = { ...parseEnv(process.env), MOCK_FAULT: fault };
+    const env = {
+      ...parseEnv(process.env),
+      PROVIDERS: ['mock'],
+      MOCK_FAULT: fault,
+    };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ConfigService)
       .useValue({ get: (key: keyof typeof env) => env[key] })

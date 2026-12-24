@@ -1,7 +1,8 @@
 import { jest } from '@jest/globals';
 import { dedupeLicenses } from '../domain/dedupe.js';
+import { enrichCertificates } from '../domain/enrich.js';
 import { certificateStatus } from '../domain/status.js';
-import { MockProvider } from './mock.provider.js';
+import { MockProvider, MockRequestsProvider } from './mock.provider.js';
 import type {
   CompanyDataProvider,
   ProviderResponse,
@@ -92,12 +93,14 @@ describe('MockProvider', () => {
     expect(statuses).toContain('expiring');
   });
 
-  it('uses only fictitious contacts', async () => {
+  it('leaves a part of the contacts to the auxiliary source', async () => {
     const { data } = await found('12345678');
 
     for (const certificate of data.certificates!) {
       expect(certificate.email).toMatch(/@example\.com$/);
-      expect(certificate.phone).toMatch(/^\+38000/);
+      expect(certificate).not.toHaveProperty('phone');
+      expect(certificate).not.toHaveProperty('address');
+      expect(certificate).not.toHaveProperty('city');
     }
   });
 
@@ -199,6 +202,65 @@ describe('MockProvider', () => {
         });
         expect(jest.getTimerCount()).toBe(0);
       });
+    });
+  });
+});
+
+describe('MockRequestsProvider', () => {
+  const requests = (now = NOW) =>
+    new MockRequestsProvider({ now: () => now, delayMs: 0 });
+
+  it('is an auxiliary source of certificate requests only', async () => {
+    const provider = requests();
+    const response = await provider.fetch('12345678');
+
+    expect(provider).toMatchObject({ name: 'mock-requests' });
+    expect(provider.role).toBe('auxiliary');
+    expect(response).toMatchObject({ status: 'found' });
+    expect(response.status === 'found' && Object.keys(response.data)).toEqual(
+      provider.categories,
+    );
+  });
+
+  // The main answer may be a day old, from the cache or a snapshot.
+  it.each([NOW, new Date(NOW.getTime() + 86_400_000)])(
+    'completes every certificate of the main mock with fictitious contacts (%s)',
+    async (later) => {
+      const { data } = await found('12345678');
+      const response = await requests(later).fetch('12345678');
+      if (response.status !== 'found') throw new Error(response.status);
+
+      const enriched = enrichCertificates(
+        data.certificates!,
+        response.data.certificateRequests!,
+      );
+
+      for (const certificate of enriched) {
+        expect(certificate.phone).toMatch(/^\+38000/);
+        expect(certificate.address).toBeTruthy();
+        expect(certificate.city).toBeTruthy();
+      }
+    },
+  );
+
+  it.each([
+    ['00000000', 'not_found'],
+    ['99999999', 'failed'],
+  ])('answers %s like the main mock', async (code, status) => {
+    const response = await requests().fetch(code);
+
+    expect(response.status).toBe(status);
+    expect(response).toEqual(await mock().fetch(code));
+  });
+
+  it('can be broken on its own', async () => {
+    const provider = new MockRequestsProvider({
+      fault: 'forbidden',
+      delayMs: 0,
+    });
+
+    await expect(provider.fetch('12345678')).resolves.toMatchObject({
+      errorClass: 'blocked',
     });
   });
 });

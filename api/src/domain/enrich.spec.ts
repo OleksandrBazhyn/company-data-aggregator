@@ -1,4 +1,8 @@
-import { type CertificateRequest, enrichCertificates } from './enrich.js';
+import {
+  type CertificateRequest,
+  enrichCertificates,
+  readableRequests,
+} from './enrich.js';
 import type { Certificate } from './types.js';
 
 const FULL = 'Тестенко Іван Петрович';
@@ -183,6 +187,40 @@ describe('enrichCertificates', () => {
 
       expect(result?.email).toBe('signer@example.com');
       expect(result?.adminReg).toBeUndefined();
+    });
+  });
+
+  // The caller lists live requests before stale ones.
+  describe('requests filed at the same time', () => {
+    const phones = (serials: string[], requests: CertificateRequest[]) =>
+      enrichCertificates(
+        serials.map((serial) => cert({ serial })),
+        requests,
+      ).map((c) => c.phone);
+
+    it('gives the contact of the earlier in the list', () => {
+      const matched = request({ adminReg: 'Admin' });
+      const older = { submittedAt: '2025-01-01' };
+
+      expect(
+        phones(
+          ['A'],
+          [
+            matched,
+            request({ ...older, phone: 'first' }),
+            request({ ...older, phone: 'second' }),
+          ],
+        ),
+      ).toEqual(['first']);
+    });
+
+    it('matches in list order and reuses the earlier one', () => {
+      expect(
+        phones(
+          ['A', 'B', 'C'],
+          [request({ phone: 'first' }), request({ phone: 'second' })],
+        ),
+      ).toEqual(['first', 'second', 'first']);
     });
   });
 
@@ -440,5 +478,35 @@ describe('enrichCertificates', () => {
 
       expect(certs).toEqual([cert()]);
     });
+  });
+});
+
+describe('readableRequests', () => {
+  it('keeps a readable request as it is', () => {
+    const whole = request({ keyType: 'Підпис', submittedTime: '10:00' });
+
+    expect(readableRequests([whole])).toEqual([whole]);
+  });
+
+  it.each([
+    ['null', null],
+    ['a string', 'request'],
+    ['without a person', { submittedAt: '2026-06-01' }],
+    ['with a number as the person', { person: 1, submittedAt: '2026-06-01' }],
+    ['without a filing day', { person: FULL }],
+  ])('drops a request that is %s', (_, broken) => {
+    expect(readableRequests([broken, request()])).toEqual([request()]);
+  });
+
+  it('drops the fields that are not text', () => {
+    const broken = {
+      ...request(),
+      keyType: 7,
+      phone: null,
+      submittedTime: {},
+      unknown: 'field',
+    };
+
+    expect(readableRequests([broken])).toEqual([request()]);
   });
 });

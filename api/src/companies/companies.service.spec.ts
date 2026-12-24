@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { BadGatewayException, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, Logger, NotFoundException } from '@nestjs/common';
 import { MetricsService } from '../metrics/metrics.service.js';
 import { MockProvider } from '../providers/mock.provider.js';
 import type {
@@ -185,6 +185,176 @@ describe('CompaniesService.lookup', () => {
       await lookup(fake('a', found({})));
 
       expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('with an auxiliary source', () => {
+    const certificate = {
+      serial: '1',
+      name: 'Тестовий Підписант',
+      type: 'Підпис',
+      crypt: 'SIGN' as const,
+      status: 'ACTIVE' as const,
+      startDate: '2020-01-10',
+      endDate: FUTURE,
+    };
+    const requests = found({
+      certificateRequests: [
+        {
+          person: certificate.name,
+          submittedAt: '2020-01-09',
+          phone: '+380000000000',
+        },
+      ],
+    });
+    const main = fake('a', found({ certificates: [certificate] }));
+    const auxiliary = (response: ProviderResponse): CompanyDataProvider => ({
+      ...fake('aux', response),
+      categories: ['certificateRequests'],
+      role: 'auxiliary',
+    });
+    const stale: ProviderResponse = {
+      ...requests,
+      stale: { errorClass: 'transient', reason: 'network' },
+    } as ProviderResponse;
+
+    it('fills in the certificates, but returns no requests', async () => {
+      const result = await lookup(main, auxiliary(requests));
+
+      expect(result.certificates).toEqual([
+        { ...certificate, status: 'active', phone: '+380000000000' },
+      ]);
+      expect(result).not.toHaveProperty('certificateRequests');
+      expect(result.sources['aux']).toEqual({
+        status: 'found',
+        origin: 'live',
+        fetchedAt,
+      });
+    });
+
+    it.each([
+      ['failed', failed],
+      ['unknown', unknown],
+      ['not_found', notFound],
+    ])('answers without the details if it is %s', async (status, response) => {
+      const result = await lookup(main, auxiliary(response));
+
+      expect(result.certificates).toEqual([
+        { ...certificate, status: 'active' },
+      ]);
+      expect(result.sources['aux']).toMatchObject({ status });
+    });
+
+    it('survives an auxiliary source that rejects', async () => {
+      const result = await lookup(main, { ...broken, role: 'auxiliary' });
+
+      expect(result.certificates).toHaveLength(1);
+    });
+
+    it.each([
+      ['a request without a person', [{ submittedAt: '2020-01-09' }]],
+      ['not a list', { person: certificate.name }],
+      ['a list of nulls', [null]],
+    ])('answers without the details if it gives %s', async (_, broken) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockReturnValue();
+
+      const result = await lookup(
+        main,
+        auxiliary(found({ certificateRequests: broken as never })),
+      );
+
+      expect(result.certificates).toEqual([
+        { ...certificate, status: 'active' },
+      ]);
+      expect(warn.mock.calls).toEqual([
+        ['Provider "aux" gave 1 unreadable certificate requests'],
+      ]);
+      warn.mockRestore();
+    });
+
+    it('prefers a live contact to a stale one of the same filing time', async () => {
+      const filed = (phones: (string | undefined)[]): ProviderResponse =>
+        found({
+          certificateRequests: phones.map((phone, i) => ({
+            person: certificate.name,
+            submittedAt: i === 0 ? '2020-01-09' : '2019-01-01',
+            phone,
+          })),
+        });
+
+      const result = await lookup(
+        main,
+        {
+          ...auxiliary({
+            ...filed([undefined, 'stale-phone']),
+            stale: { errorClass: 'transient', reason: 'network' },
+          } as ProviderResponse),
+          name: 'old',
+        },
+        auxiliary(filed([undefined, 'live-phone'])),
+      );
+
+      expect(result.certificates).toMatchObject([{ phone: 'live-phone' }]);
+    });
+
+    it('takes nothing but requests from it', async () => {
+      const result = await lookup(
+        fake('a', found({})),
+        auxiliary(
+          found({
+            name: 'Other',
+            vat: { isPayer: true },
+            certificates: [certificate],
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({
+        name: null,
+        vat: null,
+        certificates: [],
+      });
+    });
+
+    it('uses stale requests, marked in the sources', async () => {
+      const result = await lookup(main, auxiliary(stale));
+
+      expect(result.certificates).toMatchObject([{ phone: '+380000000000' }]);
+      expect(result.sources['aux']).toMatchObject({ origin: 'stale' });
+    });
+
+    it('drops stale requests for a consumer that takes no stale data', async () => {
+      const result = await new CompaniesService(
+        [main, auxiliary(stale)],
+        new MetricsService(),
+      ).lookup(CODE, { stale: false });
+
+      expect(result.certificates[0]).not.toHaveProperty('phone');
+      expect(result.sources['aux']).toMatchObject({ status: 'failed' });
+    });
+
+    it.each([
+      ['found', requests],
+      ['failed', failed],
+    ])('does not let it, %s, turn a 404 into another answer', async (_, r) => {
+      await expect(lookup(fake('a', notFound), auxiliary(r))).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it.each([
+      ['found', requests],
+      ['not_found', notFound],
+    ])('does not let it, %s, turn a 502 into another answer', async (_, r) => {
+      await expect(lookup(fake('a', failed), auxiliary(r))).rejects.toThrow(
+        BadGatewayException,
+      );
+    });
+
+    it('proves nothing when it is the only source', async () => {
+      await expect(lookup(auxiliary(notFound))).rejects.toThrow(
+        BadGatewayException,
+      );
     });
   });
 
