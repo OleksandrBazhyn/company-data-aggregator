@@ -133,6 +133,32 @@ describe('ProvidersModule', () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
   });
 
+  describe('plugins', () => {
+    beforeEach(() => {
+      process.env['PLUGINS'] = './test/fixtures/plugin/index.mjs';
+    });
+    afterEach(() => {
+      delete process.env['PLUGINS'];
+    });
+
+    it('enables a source of a plugin by PROVIDERS, behind the same layers', async () => {
+      const [, plugin] = await load('mock,fixture-registry');
+
+      expect(plugin!.name).toBe('fixture-registry');
+      await plugin!.fetch('12345678');
+      await expect(plugin!.fetch('12345678')).resolves.toMatchObject({
+        status: 'found',
+        cached: true,
+      });
+    });
+
+    it('lists the sources of the plugins among the known ones', async () => {
+      await expect(load('nope')).rejects.toThrow(
+        /mock, mock-requests, fixture-registry/,
+      );
+    });
+  });
+
   describe('resilience', () => {
     const response: ProviderResponse = {
       status: 'not_found',

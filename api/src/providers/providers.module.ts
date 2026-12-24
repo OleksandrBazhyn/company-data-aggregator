@@ -19,6 +19,7 @@ import { RetryProvider } from '../resilience/retry-provider.js';
 import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
 import { SnapshotProvider } from '../resilience/snapshot-provider.js';
 import { MockProvider, MockRequestsProvider } from './mock.provider.js';
+import { checkProvider, loadPlugins } from './plugins.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -44,13 +45,21 @@ const AVAILABLE = new Map<string, ProviderFactory>([
   ],
 ]);
 
-function createProviders(
+async function createProviders(
   config: ConfigService<Env, true>,
   prisma: PrismaService,
   metrics: MetricsService,
   states: SourceStateService,
   probes: Probes,
-): CompanyDataProvider[] {
+): Promise<CompanyDataProvider[]> {
+  const plugins = await loadPlugins(
+    config.get('PLUGINS', { infer: true }),
+    AVAILABLE.keys(),
+  );
+  const available = new Map<string, ProviderFactory>([
+    ...AVAILABLE,
+    ...plugins,
+  ]);
   const names = new Set(config.get('PROVIDERS', { infer: true }));
   const cache = new MemoryStore<CacheEntry>();
   const snapshots = new PrismaSnapshotStore(prisma);
@@ -62,15 +71,17 @@ function createProviders(
   const probeCode = config.get('PROBE_CODE', { infer: true });
 
   const providers = [...names].map((name) => {
-    const create = AVAILABLE.get(name);
+    const create = available.get(name);
     if (!create) {
-      const known = [...AVAILABLE.keys()].join(', ');
+      const known = [...available.keys()].join(', ');
       throw new Error(
         `Unknown provider "${name}" in PROVIDERS, known: ${known}`,
       );
     }
+    const provider = create(config);
+    checkProvider(name, provider);
     states.register(name);
-    const checked = new ContentCheck(create(config), probeCode);
+    const checked = new ContentCheck(provider, probeCode);
     const guarded = new BreakerProvider(checked, {
       ...breaker,
       onCall: (response, durationMs, current) => {
