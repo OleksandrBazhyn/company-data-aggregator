@@ -10,6 +10,7 @@ describe('parseEnv', () => {
       DATABASE_URL: base.DATABASE_URL,
       LOG_LEVEL: 'info',
       PROVIDERS: ['mock', 'mock-requests'],
+      PLUGINS: [],
       MOCK_FAULT: 'none',
       MOCK_REQUESTS_FAULT: 'none',
       BREAKER_FAILURES: 5,
@@ -225,6 +226,14 @@ describe('parseEnv', () => {
       expect(() => parseEnv({ ...base, PROVIDERS: value })).toThrow(
         /PROVIDERS/,
       );
+    });
+  });
+
+  describe('PLUGINS', () => {
+    it('splits a comma-separated list and trims the modules', () => {
+      const env = parseEnv({ ...base, PLUGINS: './a.mjs, @example/b,' });
+
+      expect(env.PLUGINS).toEqual(['./a.mjs', '@example/b']);
     });
   });
 

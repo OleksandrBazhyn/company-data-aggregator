@@ -53,6 +53,9 @@ api/src/generated/prisma/
 # Docs
 docs/providers-context.md
 
+# Plugins of the private repository (D-2)
+api/plugins/
+
 # Local-only
 .forbidden-words
 .claude/settings.local.json

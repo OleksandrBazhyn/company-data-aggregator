@@ -54,4 +54,34 @@ describe('main (e2e)', () => {
     );
     expect(run.stdout).not.toContain('hunter2');
   }, 60_000);
+
+  // Only the built files show how Node resolves what PLUGINS names.
+  it('loads plugins by a path and by a package name', () => {
+    const plugin = (name: string) =>
+      `export default { sources: { '${name}': () => ({}) } };`;
+    mkdirSync(join(dir, 'plugins'));
+    writeFileSync(join(dir, 'plugins/local.mjs'), plugin('by-path'));
+    const installed = join(dir, 'node_modules/fixture-adapters');
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(
+      join(installed, 'package.json'),
+      '{"type":"module","exports":"./index.js"}',
+    );
+    writeFileSync(join(installed, 'index.js'), plugin('by-package'));
+
+    const run = spawnSync(process.execPath, [join(dir, 'main.js')], {
+      // The path is relative to this directory, not to the built loader.
+      cwd: dir,
+      env: {
+        DATABASE_URL: 'postgresql://u:p@localhost:1/db',
+        PLUGINS: './plugins/local.mjs,fixture-adapters',
+        PROVIDERS: 'nope',
+      },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('by-path, by-package');
+  }, 60_000);
 });

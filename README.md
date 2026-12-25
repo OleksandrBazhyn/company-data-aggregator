@@ -2,7 +2,7 @@
 
 External sources can hold good data and still be hard to reach: they are slow, they refuse a hosting address, their sessions expire, or they answer `200 OK` with no data in it. This service sits between such sources and its users, and is mostly about what happens when one of them misbehaves.
 
-The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and two mock sources with fictional data. Adapters for real sources will live in a private repository; loading them is not built yet.
+The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and two mock sources with fictional data. Adapters for real sources will live in a private repository and are loaded as [plugins](#plugins).
 
 It is a rewrite of an earlier service of mine. AI agents do the work task by task against a written [plan](docs/plan.md), [decision log](docs/decisions.md) and [rules](CLAUDE.md) (in Ukrainian); I approve and merge every pull request, and `main` only accepts pull requests with green CI.
 
@@ -32,6 +32,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | A source with a login (`mock-requests`, with a made-up one) signs in once for all requests and once more when the session expires; after a failed login it is not tried for 60 s, and at most 50 logins a day are made unless the adapter says otherwise | [`session-manager.spec.ts`](api/src/providers/session-manager.spec.ts), [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts) |
 | A source is switched off by leaving its name out of `PROVIDERS`: it is then never asked, probed or signed in to | [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts) |
 | What a source has just answered (not a cached or a stale copy) is also written behind the request to tables of companies, certificates, licences and VAT status; a missing or empty field keeps the stored value (a company no longer a VAT payer does lose its number) and no row is deleted. Nothing reads these tables yet | [`company-store.e2e-spec.ts`](api/test/company-store.e2e-spec.ts), [`company-recorder.spec.ts`](api/src/companies/company-recorder.spec.ts) |
+| Sources from a module outside of the core are loaded by configuration alone and get the same layers as the mocks | [`plugins.spec.ts`](api/src/providers/plugins.spec.ts), [`plugin.e2e-spec.ts`](api/test/plugin.e2e-spec.ts), [plugins](#plugins) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
 **Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The order of work is in the [plan](docs/plan.md).
@@ -129,6 +130,29 @@ Set `ALERT_WEBHOOK_URL=http://127.0.0.1:8080`, any `ALERT_WEBHOOK_SECRET` of 16 
 `PROBE_CODE` is a company which every enabled source has data about; with the mock, any code but the two reserved ones. The first probe runs 10 s after the start, then one every `PROBE_INTERVAL_MIN` (60). With `MOCK_FAULT=empty`, or `PROBE_CODE=00000000` and the mock working, the source turns `degraded` with no request at all. A source recovers after 3 successful calls, so by probes alone that takes three intervals.
 
 To let the database sleep, the heartbeat goes by the last operation the service happened to make, so a database which fails while the service is idle is noticed only at the next request or probe. Once an operation has failed, the heartbeat asks the database before each call, so the calls come back within a minute or two of the database, traffic or not.
+
+## Plugins
+
+A plugin is an ES module whose default export gives a factory for each of its sources:
+
+```js
+export default {
+  sources: {
+    'my-source': ({ env }) => new MySource(env.MY_SOURCE_KEY),
+  },
+};
+```
+
+A factory returns a [`CompanyDataProvider`](api/src/providers/provider.interface.ts) whose `name` is the key it is listed under; the types of the plugin are in [`plugins.ts`](api/src/providers/plugins.ts), and [a test plugin](api/test/fixtures/plugin/index.mjs) is a complete example. Name the module in `PLUGINS` and the source in `PROVIDERS`:
+
+```bash
+PLUGINS=./plugins/my-source.mjs
+PROVIDERS=mock,my-source
+```
+
+`PLUGINS` is a comma-separated list. A path starts with `./`, `../` or `/`, points to a file and is relative to the working directory; anything else is a package name, resolved from the `node_modules` of the service. `env` is the environment of the process: with Docker Compose that includes `api/.env`, while a run on the host does not pass the plugin's own variables from that file. The role `fallback` is not supported yet, so a plugin may not use it. `api/plugins/` is ignored by git. Plugins from another repository are not packaged yet: the core does not install their dependencies and does not publish the types. A source gets the same cache, retries, circuit breaker, snapshots, state, metrics and probes as a built-in one. The service does not start if a module cannot be loaded or a source is not as described.
+
+**A plugin is code with all the rights of the service**: it can read its environment, its database credentials and its network. Load only code you trust.
 
 ## Development
 

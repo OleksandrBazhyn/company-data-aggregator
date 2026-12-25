@@ -31,6 +31,18 @@ const httpUrl = optional(
     .refine((url) => !holdsCredentials(url), 'must not hold credentials'),
 );
 
+/** A comma-separated list, without the empty items. */
+const list = (fallback: string) =>
+  z
+    .string()
+    .default(fallback)
+    .transform((value) =>
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    );
+
 const variables = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
@@ -47,16 +59,11 @@ const variables = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   // Comma-separated names of the enabled data providers.
-  PROVIDERS: z
-    .string()
-    .default('mock,mock-requests')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((name) => name.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(z.string()).min(1, 'must name at least one provider')),
+  PROVIDERS: list('mock,mock-requests').pipe(
+    z.array(z.string()).min(1, 'must name at least one provider'),
+  ),
+  // Modules with more sources, loaded at startup: paths or package names.
+  PLUGINS: list(''),
   // Failures in a row that stop the calls to a source, and for how long (D-13).
   BREAKER_FAILURES: z.coerce
     .number()
