@@ -5,6 +5,19 @@
   "author": "",
   "private": true,
   "type": "module",
+  "exports": {
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "default": "./dist/plugin.js"
+    },
+    "./contract": {
+      "types": "./dist/providers/contract.d.ts",
+      "default": "./dist/providers/contract.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -28,7 +41,8 @@
     "db:deploy": "prisma migrate deploy",
     "prebuild": "prisma generate",
     "pretest": "prisma generate",
-    "prestart:dev": "prisma generate"
+    "prestart:dev": "prisma generate",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
