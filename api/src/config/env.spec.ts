@@ -12,6 +12,9 @@ describe('parseEnv', () => {
       PROVIDERS: ['mock', 'mock-requests'],
       PLUGINS: [],
       AUTH_DISABLED: false,
+      RATE_LIMIT: 120,
+      RATE_LIMIT_WINDOW_SEC: 60,
+      CORS_ORIGINS: [],
       MOCK_FAULT: 'none',
       MOCK_REQUESTS_FAULT: 'none',
       BREAKER_FAILURES: 5,
@@ -350,6 +353,97 @@ describe('parseEnv', () => {
       expect(() => parseEnv({ ...demo, AUTH_DISABLED: 'yes' })).toThrow(
         /AUTH_DISABLED/,
       );
+    });
+  });
+
+  describe('rate limit', () => {
+    it.each(['RATE_LIMIT', 'RATE_LIMIT_WINDOW_SEC'] as const)(
+      'reads %s as a positive integer',
+      (name) => {
+        expect(parseEnv({ ...base, [name]: '7' })[name]).toBe(7);
+        for (const value of ['', 'abc', '0', '-1', '1.5']) {
+          expect(() => parseEnv({ ...base, [name]: value })).toThrow(name);
+        }
+      },
+    );
+  });
+
+  describe('TRUST_PROXY', () => {
+    const trust = (value: string) =>
+      parseEnv({ ...base, TRUST_PROXY: value }).TRUST_PROXY;
+
+    it('trusts nobody when not set, also when empty', () => {
+      expect(parseEnv(base).TRUST_PROXY).toBeUndefined();
+      expect(trust('')).toBeUndefined();
+    });
+
+    it('takes a number of hops', () => {
+      expect(trust('2')).toBe(2);
+    });
+
+    it('takes addresses, subnets and their names', () => {
+      expect(trust('loopback, 10.0.0.5,172.16.0.0/12,fd00::/8')).toEqual([
+        'loopback',
+        '10.0.0.5',
+        '172.16.0.0/12',
+        'fd00::/8',
+      ]);
+    });
+
+    // These would trust any client, or are not addresses Express takes.
+    it.each([
+      'true',
+      '*',
+      '0',
+      '10',
+      '0.0.0.0/0',
+      '::/0',
+      '10.0.0.0/33',
+      'proxy.example.test',
+      '10.0.0.1/8/8',
+      ',',
+      // Valid to Node, refused by Express when the application starts.
+      '::1.2.3.4',
+      '64:ff9b::1.2.3.4/96',
+    ])('rejects %p without repeating it', (value) => {
+      const parse = () => trust(value);
+
+      expect(parse).toThrow('TRUST_PROXY');
+      expect(parse).not.toThrow('example');
+    });
+  });
+
+  describe('CORS_ORIGINS', () => {
+    const origins = (value: string) =>
+      parseEnv({ ...base, CORS_ORIGINS: value }).CORS_ORIGINS;
+
+    it('is an empty list when not set, also when empty', () => {
+      expect(parseEnv(base).CORS_ORIGINS).toEqual([]);
+      expect(origins('')).toEqual([]);
+    });
+
+    it('takes a list of origins', () => {
+      expect(
+        origins('https://web.example.test, http://localhost:5173,'),
+      ).toEqual(['https://web.example.test', 'http://localhost:5173']);
+    });
+
+    it.each([
+      '*',
+      'null',
+      'web.example.test',
+      'https://*.example.test',
+      'https://web.example.test/',
+      'https://web.example.test/app',
+      'https://WEB.example.test',
+      'https://web.example.test:443',
+      'https://user:hunter2@web.example.test',
+      'ftp://web.example.test',
+    ])('rejects %p', (value) => {
+      const parse = () => origins(`http://localhost:5173,${value}`);
+
+      expect(parse).toThrow('CORS_ORIGINS');
+      expect(parse).not.toThrow('hunter2');
     });
   });
 });

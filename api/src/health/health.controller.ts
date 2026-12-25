@@ -5,6 +5,7 @@ import {
   HealthIndicatorService,
 } from '@nestjs/terminus';
 import { Public } from '../auth/public.decorator.js';
+import { SkipRateLimit } from '../auth/skip-rate-limit.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** A sleeping database needs several seconds to wake up (D-19). */
@@ -14,6 +15,8 @@ const DB_TIMEOUT_MS = 5000;
 export const DB_CHECK_INTERVAL_MS = 30_000;
 
 @Public()
+// Probes share an address with whoever else is behind the proxy.
+@SkipRateLimit()
 @Controller('health')
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);

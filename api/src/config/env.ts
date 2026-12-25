@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import * as z from 'zod';
 import {
   DEFAULT_DEGRADED_PARTIALS,
@@ -14,6 +15,9 @@ import {
 import { DEFAULT_REQUEST_DEADLINE_MS } from '../resilience/deadline-provider.js';
 
 const DEFAULT_ALERT_REMINDER_MIN = 60;
+/** Requests of one client in a window: far more than a person makes. */
+const DEFAULT_RATE_LIMIT = 120;
+const DEFAULT_RATE_LIMIT_WINDOW_SEC = 60;
 
 /** An empty value in an env file means that the variable is not set. */
 const optional = <T extends z.ZodType>(schema: T) =>
@@ -42,6 +46,58 @@ const list = (fallback: string) =>
         .map((item) => item.trim())
         .filter(Boolean),
     );
+
+/** A range which Express knows by name. */
+const NAMED_RANGES = ['loopback', 'linklocal', 'uniquelocal'];
+
+/** An address or a subnet. A prefix of 0 would take in every client. */
+function isAddressRange(value: string): boolean {
+  const [address, prefix, ...rest] = value.split('/');
+  const version = isIP(address);
+  if (!version || rest.length) return false;
+  // Express refuses some dotted tails which Node takes, such as `::1.2.3.4`.
+  if (version === 6 && address.includes('.')) return false;
+  if (prefix === undefined) return true;
+  const bits = Number(prefix);
+  return /^\d+$/.test(prefix) && bits > 0 && bits <= (version === 4 ? 32 : 128);
+}
+
+const HOPS = /^[1-9]$/;
+
+const addresses = (value: string) =>
+  value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+/** Whose `X-Forwarded-For` to believe, in the terms of Express `trust proxy`. */
+const trustProxy = optional(
+  z
+    .string()
+    .refine(
+      (value) =>
+        HOPS.test(value) ||
+        (addresses(value).length > 0 &&
+          addresses(value).every(
+            (item) => NAMED_RANGES.includes(item) || isAddressRange(item),
+          )),
+      'must be a number of proxies (1-9) or their addresses, subnets, loopback, linklocal or uniquelocal',
+    )
+    .transform((value) =>
+      HOPS.test(value) ? Number(value) : addresses(value),
+    ),
+);
+
+/** As a browser sends it in `Origin`: anything else would never match. */
+function isOrigin(value: string): boolean {
+  const url = URL.parse(value);
+  return (
+    !!url &&
+    /^https?:$/.test(url.protocol) &&
+    url.origin === value &&
+    !value.includes('*')
+  );
+}
 
 const variables = z.object({
   // Defaults to production so a forgotten variable never enables dev behaviour.
@@ -112,6 +168,27 @@ const variables = z.object({
   // For a local demo on the mocks only.
   AUTH_DISABLED: optional(z.enum(['true', 'false'])).transform(
     (value) => value === 'true',
+  ),
+  // Requests one client may make in a window; counted in memory, per instance.
+  RATE_LIMIT: z.coerce.number().int().min(1).default(DEFAULT_RATE_LIMIT),
+  RATE_LIMIT_WINDOW_SEC: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(3600)
+    .default(DEFAULT_RATE_LIMIT_WINDOW_SEC),
+  // The proxies in front of the service; without it the header is not read.
+  TRUST_PROXY: trustProxy,
+  // The web origins whose pages may call the API; none without it.
+  CORS_ORIGINS: list('').pipe(
+    z.array(
+      z
+        .string()
+        .refine(
+          isOrigin,
+          'must be an origin such as https://app.example.com, without a path or *',
+        ),
+    ),
   ),
   // Where alerts are posted (docs/alerts-contract.md); none are sent without it.
   ALERT_WEBHOOK_URL: httpUrl,

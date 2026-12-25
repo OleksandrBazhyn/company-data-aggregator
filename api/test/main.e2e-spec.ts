@@ -189,6 +189,53 @@ describe('main (e2e)', () => {
     expect(output).toContain('JWT_SECRET is not set');
   }, 60_000);
 
+  it('limits, protects and opens to the listed origin what it serves', async () => {
+    const origin = 'https://web.example.test';
+    const output = await serve(
+      { CORS_ORIGINS: origin, RATE_LIMIT: '2', TRUST_PROXY: 'loopback' },
+      async (url) => {
+        const company = `${url}/companies/12345678`;
+        const from = (client: string) =>
+          fetch(company, { headers: { 'x-forwarded-for': client, origin } });
+
+        const preflight = await fetch(company, {
+          method: 'OPTIONS',
+          headers: { origin, 'access-control-request-method': 'GET' },
+        });
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers.get('access-control-allow-origin')).toBe(
+          origin,
+        );
+
+        const first = await from('203.0.113.1');
+        expect(first.status).toBe(401);
+        expect(first.headers.get('x-content-type-options')).toBe('nosniff');
+        expect((await from('203.0.113.1')).status).toBe(401);
+        const refused = await from('203.0.113.1');
+        expect(refused.status).toBe(429);
+        expect(refused.headers.get('retry-after')).toBe('60');
+        expect((await from('203.0.113.2')).status).toBe(401);
+      },
+    );
+
+    expect(output).not.toContain('"level":50');
+  }, 60_000);
+
+  it('does not start with a wildcard in the origins', () => {
+    const run = spawnSync(process.execPath, [join(dir, 'main.js')], {
+      cwd: dir,
+      env: {
+        DATABASE_URL: 'postgresql://u:p@localhost:1/db',
+        CORS_ORIGINS: '*',
+      },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('CORS_ORIGINS');
+  }, 60_000);
+
   it('issues no token without a secret', () => {
     const run = spawnSync(process.execPath, [join(dir, 'auth/dev-token.js')], {
       cwd: dir,
