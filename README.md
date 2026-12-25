@@ -32,6 +32,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | A source with a login (`mock-requests`, with a made-up one) signs in once for all requests and once more when the session expires; after a failed login it is not tried for 60 s, and at most 50 logins a day are made unless the adapter says otherwise | [`session-manager.spec.ts`](api/src/providers/session-manager.spec.ts), [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts) |
 | A source is switched off by leaving its name out of `PROVIDERS`: it is then never asked, probed or signed in to | [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts) |
 | What a source has just answered (not a cached or a stale copy) is also written behind the request to tables of companies, certificates, licences and VAT status; a missing or empty field keeps the stored value (a company no longer a VAT payer does lose its number) and no row is deleted. Nothing reads these tables yet | [`company-store.e2e-spec.ts`](api/test/company-store.e2e-spec.ts), [`company-recorder.spec.ts`](api/src/companies/company-recorder.spec.ts) |
+| A contract test suite, which the mocks pass, checks the answers and failures of a source; adapters of another repository run it from the packed core | [`contract.spec.ts`](api/src/providers/contract.spec.ts), [write an adapter](#write-an-adapter) |
 | Sources from a module outside of the core are loaded by configuration alone and get the same layers as the mocks | [`plugins.spec.ts`](api/src/providers/plugins.spec.ts), [`plugin.e2e-spec.ts`](api/test/plugin.e2e-spec.ts), [plugins](#plugins) |
 | Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
 | A client over its limit of requests gets `429` with `Retry-After`, guessing tokens included; security headers come with every answer, and CORS is open only to the listed origins | [`rate-limit.spec.ts`](api/src/auth/rate-limit.spec.ts), [`http.e2e-spec.ts`](api/test/http.e2e-spec.ts), [try it](#try-it) |
@@ -163,14 +164,52 @@ export default {
 };
 ```
 
-A factory returns a [`CompanyDataProvider`](api/src/providers/provider.interface.ts) whose `name` is the key it is listed under; the types of the plugin are in [`plugins.ts`](api/src/providers/plugins.ts), and [a test plugin](api/test/fixtures/plugin/index.mjs) is a complete example. Name the module in `PLUGINS` and the source in `PROVIDERS`:
+A factory returns a [`CompanyDataProvider`](api/src/providers/provider.interface.ts) whose `name` is the key it is listed under; [a test plugin](api/test/fixtures/plugin/index.mjs) is a complete example. Name the module in `PLUGINS` and the source in `PROVIDERS`:
 
 ```bash
 PLUGINS=./plugins/my-source.mjs
 PROVIDERS=mock,my-source
 ```
 
-`PLUGINS` is a comma-separated list. A path starts with `./`, `../` or `/`, points to a file and is relative to the working directory; anything else is a package name, resolved from the `node_modules` of the service. `env` is the environment of the process: with Docker Compose that includes `api/.env`, while a run on the host does not pass the plugin's own variables from that file. The role `fallback` is not supported yet, so a plugin may not use it. `api/plugins/` is ignored by git. Plugins from another repository are not packaged yet: the core does not install their dependencies and does not publish the types. A source gets the same cache, retries, circuit breaker, snapshots, state, metrics and probes as a built-in one. The service does not start if a module cannot be loaded or a source is not as described.
+`PLUGINS` is a comma-separated list. A path starts with `./`, `../` or `/`, points to a file and is relative to the working directory; anything else is a package name, resolved from the `node_modules` of the service. `env` is the environment of the process: with Docker Compose that includes `api/.env`, while a run on the host does not pass the plugin's own variables from that file. The role `fallback` is not supported yet, so a plugin may not use it. `api/plugins/` is ignored by git. The core does not install the dependencies of a plugin. A source gets the same cache, retries, circuit breaker, snapshots, state, metrics and probes as a built-in one. The service does not start if a module cannot be loaded or a source is not as described.
+
+### Write an adapter
+
+An adapter of another repository takes the types, `httpFailure` and `SessionManager` from `company-data-aggregator/plugin`, and the contract tests from `company-data-aggregator/contract`. The package is not published, so pack the core and install the file:
+
+```bash
+npm ci && npm pack                                            # in api/ of the core
+npm install -D ../path/to/company-data-aggregator-0.0.1.tgz   # in the adapter
+```
+
+The adapter is an ES module which implements `CompanyDataProvider`:
+
+- expected failures are returned, not thrown: `httpFailure(status)` for an HTTP status, `bad_content` for a successful answer without the expected data;
+- `not_found` only when the source proves that there is no such company;
+- the content is checked: a source may answer 200 with a login page or with nothing;
+- work stops when `signal` aborts;
+- a source with a login goes through `SessionManager`, which signs in again when the session expires.
+
+`providerContract(name, scenarios)` returns tests for any runner. Each scenario makes a new provider over your own anonymized fixtures, or is a string which says why the adapter cannot reproduce it:
+
+```ts
+import { test } from 'node:test';
+import { providerContract } from 'company-data-aggregator/contract';
+
+for (const { title, run } of providerContract('my-source', {
+  found: () => ({ provider: new MySource(answers('company.json')), code: '12345678' }),
+  notFound: () => ({ provider: new MySource(answers('none.json')), code: '12345678' }),
+  // transient, blocked, badContent, ourFault, emptyAnswer, noAnswer: the same way
+  expiredSession: 'the source has no session',
+  // ...
+})) {
+  test(title, run);
+}
+```
+
+[`contract.ts`](api/src/providers/contract.ts) says what each scenario means; [`contract.spec.ts`](api/src/providers/contract.spec.ts) runs it against the mocks and a source with a session. Passing it does not show that the fixtures look like the real source.
+
+To run it, copy the built files into a folder under `api/plugins/`, without a `package.json` of its own: `company-data-aggregator/plugin` then resolves to the running core itself, and with a `package.json` there it does not. Other dependencies of the adapter may lie in a `node_modules` in that folder.
 
 **A plugin is code with all the rights of the service**: it can read its environment, its database credentials and its network. Load only code you trust.
 

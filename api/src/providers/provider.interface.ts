@@ -53,7 +53,10 @@ export type ProviderResponse =
   | {
       status: 'found';
       data: ProviderResult;
-      /** ISO 8601, so that the response survives JSON in the cache. */
+      /**
+       * As `toISOString` gives it: a string survives JSON in the cache, and the
+       * core orders answers by comparing these strings.
+       */
       fetchedAt: string;
       /** Supported categories the source could not answer this time. */
       unavailable?: readonly DataCategory[];
