@@ -10,6 +10,11 @@ import type {
   ProviderResult,
   ProviderRole,
 } from './provider.interface.js';
+import {
+  type LoginResult,
+  SESSION_EXPIRED,
+  SessionManager,
+} from './session-manager.js';
 
 export const MOCK_FAULTS = [
   'none',
@@ -134,11 +139,32 @@ export class MockProvider extends MockSource {
   }
 }
 
-/** The requests behind the certificates of `MockProvider`, with the contacts. */
+/**
+ * The requests behind the certificates of `MockProvider`, with the contacts.
+ * Like the source it stands for, it needs a session; signing in is made up.
+ */
 export class MockRequestsProvider extends MockSource {
   readonly name = 'mock-requests';
   readonly categories: readonly DataCategory[] = ['certificateRequests'];
   readonly role = 'auxiliary';
+  private readonly sessions = new SessionManager<string>({
+    name: 'mock-requests',
+    login: () => this.signIn(),
+  });
+
+  signIn(): Promise<LoginResult<string>> {
+    return Promise.resolve({ status: 'signed_in', session: 'mock-session' });
+  }
+
+  override fetch(
+    code: string,
+    options: FetchOptions = {},
+  ): Promise<ProviderResponse> {
+    return this.sessions.run(async () => {
+      const response = await super.fetch(code, options);
+      return response === FAILURES.expired_session ? SESSION_EXPIRED : response;
+    }, options.signal);
+  }
 
   protected data(code: string, seed: number, now: Date): ProviderResult {
     return {
