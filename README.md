@@ -33,9 +33,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | A source is switched off by leaving its name out of `PROVIDERS`: it is then never asked, probed or signed in to | [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts) |
 | What a source has just answered (not a cached or a stale copy) is also written behind the request to tables of companies, certificates, licences and VAT status; a missing or empty field keeps the stored value (a company no longer a VAT payer does lose its number) and no row is deleted. Nothing reads these tables yet | [`company-store.e2e-spec.ts`](api/test/company-store.e2e-spec.ts), [`company-recorder.spec.ts`](api/src/companies/company-recorder.spec.ts) |
 | Sources from a module outside of the core are loaded by configuration alone and get the same layers as the mocks | [`plugins.spec.ts`](api/src/providers/plugins.spec.ts), [`plugin.e2e-spec.ts`](api/test/plugin.e2e-spec.ts), [plugins](#plugins) |
+| Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, login (only a [developer script](#try-it) issues tokens) and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -44,23 +45,37 @@ Requires Docker.
 ```bash
 cp .env.example .env
 cp api/.env.example api/.env   # use the same password as in .env
+# in api/.env set JWT_SECRET and METRICS_TOKEN, e.g. to the output of `openssl rand -hex 32`
 docker compose up
 ```
 
 The API starts on <http://localhost:3000>, with Swagger at [`/docs`](http://localhost:3000/docs), health checks at [`/health/live`](http://localhost:3000/health/live) and [`/health/ready`](http://localhost:3000/health/ready) (`/health` is the same as `ready`), and Prometheus metrics at [`/metrics`](http://localhost:3000/metrics).
 
+The health checks are open. `/metrics` takes `Authorization: Bearer <METRICS_TOKEN>`, everything else an access token. `/docs` and `/docs-json` are served only when `NODE_ENV` is not `production`, which it is when unset. For a demo on the mocks, `AUTH_DISABLED=true` turns all of this checking off; the service does not start with it in production or with `PLUGINS`.
+
 Point platform probes and monitors at `/health/live`: `ready` asks the database at most once in 30 s and repeats the last result in between, but even that keeps a sleeping database awake.
 
 ## Try it
 
+There is no login yet, so a script signs an access token with `JWT_SECRET`. It lasts 15 minutes:
+
 ```bash
-curl -i http://localhost:3000/companies/12345678                # a company
-curl -i http://localhost:3000/companies/00000000                # 404: every source but the auxiliary says there is none
-curl -i http://localhost:3000/companies/99999999                # 502: the source cannot answer
-curl -i "http://localhost:3000/companies/12345678?refresh=true" # skips the cache
-curl -i "http://localhost:3000/companies/12345678?stale=false"  # takes no stale data
-curl -s http://localhost:3000/metrics | grep -E "^(source|http)_"  # what the above did
+AUTH="Authorization: Bearer $(docker compose exec -T api npm run -s token)"
+METRICS_TOKEN=$(docker compose exec -T api printenv METRICS_TOKEN)
 ```
+
+With the API running on the host, build it once (`npm run build` in `api/`) and give the script the same secret: `JWT_SECRET=... npm run -s token`; `METRICS_TOKEN` is then the value you set in `api/.env`.
+
+```bash
+curl -i -H "$AUTH" http://localhost:3000/companies/12345678                # a company
+curl -i -H "$AUTH" http://localhost:3000/companies/00000000                # 404: every source but the auxiliary says there is none
+curl -i -H "$AUTH" http://localhost:3000/companies/99999999                # 502: the source cannot answer
+curl -i -H "$AUTH" "http://localhost:3000/companies/12345678?refresh=true" # skips the cache
+curl -i -H "$AUTH" "http://localhost:3000/companies/12345678?stale=false"  # takes no stale data
+curl -s -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:3000/metrics | grep -E "^(source|http)_"  # what the above did
+```
+
+In Swagger, paste the token under "Authorize".
 
 Among the metrics, after these commands on a fresh start:
 
@@ -97,7 +112,7 @@ The mock takes 200–500 ms to answer. Ask for the same company twice and the se
 Set `MOCK_FAULT` in `api/.env`, run `docker compose up` again and ask for any company:
 
 ```bash
-curl -i http://localhost:3000/companies/12345678
+curl -i -H "$AUTH" http://localhost:3000/companies/12345678
 ```
 
 | `MOCK_FAULT`      | The mock source                               |

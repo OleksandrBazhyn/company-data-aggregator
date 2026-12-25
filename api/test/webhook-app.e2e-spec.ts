@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { setTimeout as pause } from 'node:timers/promises';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { startReceiver } from './receiver.js';
 import { createTemporaryDatabase } from './temporary-database.js';
 
@@ -24,6 +25,7 @@ describe('Alerts of the application (e2e)', () => {
       PROVIDERS: 'mock',
       MOCK_FAULT: 'server_error',
       BREAKER_FAILURES: '5',
+      JWT_SECRET: TEST_JWT_SECRET,
     });
     // The environment is read when the module is loaded.
     const { AppModule } = await import('../src/app.module.js');
@@ -51,7 +53,10 @@ describe('Alerts of the application (e2e)', () => {
 
   it('posts source.down once the breaker of a broken source opens', async () => {
     for (const code of ['12345671', '12345672', '12345673']) {
-      await request(app!.getHttpServer()).get(`/companies/${code}`).expect(502);
+      await request(app!.getHttpServer())
+        .get(`/companies/${code}`)
+        .set('Authorization', authorization())
+        .expect(502);
     }
 
     for (let i = 0; i < 250 && !types().includes('source.down'); i += 1) {

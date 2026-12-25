@@ -17,6 +17,7 @@ import {
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { PrismaSnapshotStore } from '../src/resilience/prisma-snapshot-store.js';
 import { MockProvider } from '../src/providers/mock.provider.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { memorySourceState } from './memory-source-state.js';
 
 // Not shared with the other suites: they run in parallel on one database.
@@ -32,6 +33,7 @@ describe('Origin and deadline (e2e)', () => {
     output = '';
     const env = {
       ...parseEnv(process.env),
+      JWT_SECRET: TEST_JWT_SECRET,
       PROVIDERS: ['mock'],
       MOCK_FAULT: 'none',
       ...changes,
@@ -55,7 +57,9 @@ describe('Origin and deadline (e2e)', () => {
   }
 
   const get = (query = '') =>
-    request(app!.getHttpServer()).get(`/companies/${CODE}${query}`);
+    request(app!.getHttpServer())
+      .get(`/companies/${CODE}${query}`)
+      .set('Authorization', authorization());
   const snapshots = () => app!.get(PrismaService).providerSnapshot;
   const clean = () =>
     snapshots().deleteMany({ where: { provider: 'mock', code: CODE } });

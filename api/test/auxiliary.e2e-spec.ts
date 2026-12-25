@@ -11,6 +11,7 @@ import { CompanyRecorder } from '../src/companies/company-recorder.js';
 import { type Env, parseEnv } from '../src/config/env.js';
 import { LOG_DESTINATION } from '../src/logging/logging.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { memorySourceState } from './memory-source-state.js';
 
 // Not shared with the other suites: they run in parallel on one database.
@@ -26,6 +27,7 @@ describe('Auxiliary source (e2e)', () => {
   async function start(changes: Partial<Env> = {}) {
     const env = {
       ...parseEnv(process.env),
+      JWT_SECRET: TEST_JWT_SECRET,
       PROVIDERS: ['mock', 'mock-requests'],
       MOCK_FAULT: 'none',
       MOCK_REQUESTS_FAULT: 'none',
@@ -48,7 +50,10 @@ describe('Auxiliary source (e2e)', () => {
     await app.init();
   }
 
-  const get = () => request(app!.getHttpServer()).get(`/companies/${CODE}`);
+  const get = () =>
+    request(app!.getHttpServer())
+      .get(`/companies/${CODE}`)
+      .set('Authorization', authorization());
   const snapshots = () => app!.get(PrismaService).providerSnapshot;
   const clean = () => snapshots().deleteMany({ where: { code: CODE } });
 

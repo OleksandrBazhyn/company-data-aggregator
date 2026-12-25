@@ -4,6 +4,7 @@ import {
   HealthCheckService,
   HealthIndicatorService,
 } from '@nestjs/terminus';
+import { Public } from '../auth/public.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** A sleeping database needs several seconds to wake up (D-19). */
@@ -12,6 +13,7 @@ const DB_TIMEOUT_MS = 5000;
 /** A probe must not keep a sleeping database awake more than needed (D-19). */
 export const DB_CHECK_INTERVAL_MS = 30_000;
 
+@Public()
 @Controller('health')
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);

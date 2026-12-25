@@ -1,15 +1,18 @@
 import { jest } from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { ServiceStart } from '../src/alerts/service-start.js';
 import { AppModule } from '../src/app.module.js';
+import { parseEnv } from '../src/config/env.js';
 import {
   LOG_DESTINATION,
   setUpLogging,
 } from '../src/logging/logging.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 
 // Boots the whole application against a real database.
 describe('App (e2e)', () => {
@@ -17,9 +20,18 @@ describe('App (e2e)', () => {
   let output = '';
 
   beforeEach(async () => {
+    output = '';
+    const env = {
+      ...parseEnv(process.env),
+      AUTH_DISABLED: false,
+      JWT_SECRET: TEST_JWT_SECRET,
+      METRICS_TOKEN: undefined,
+    };
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
+      .overrideProvider(ConfigService)
+      .useValue({ get: (key: keyof typeof env) => env[key] })
       // Its row could not be told apart from a real one, to be cleaned up.
       .overrideProvider(ServiceStart)
       .useValue({})
@@ -48,6 +60,28 @@ describe('App (e2e)', () => {
         msg: 'request completed',
       }),
     );
+  });
+
+  it('closes the companies and the metrics, but not the health checks', async () => {
+    const get = (path: string) => request(app.getHttpServer()).get(path);
+
+    await get('/companies/12345678').expect(401);
+    await get('/metrics').expect(401);
+    for (const path of ['/health', '/health/live', '/health/ready']) {
+      await get(path).expect(200);
+    }
+  });
+
+  it('keeps the token of a request out of the log', async () => {
+    const header = authorization();
+
+    await request(app.getHttpServer())
+      .get('/companies/abc')
+      .set('Authorization', header)
+      .expect(400);
+
+    expect(output).toContain('/companies/abc');
+    expect(output).not.toContain(header.split('.')[1]);
   });
 
   it('/health (GET)', () => {

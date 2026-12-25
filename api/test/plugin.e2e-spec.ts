@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import { parseEnv } from '../src/config/env.js';
 import { LOG_DESTINATION } from '../src/logging/logging.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { memorySourceState } from './memory-source-state.js';
 
 // Not shared with the other suites: they run in parallel on one database.
@@ -21,6 +22,9 @@ describe('Plugin source (e2e)', () => {
     process.env['FIXTURE_COMPANY_NAME'] = 'Company of the plugin';
     const env = parseEnv({
       ...process.env,
+      JWT_SECRET: TEST_JWT_SECRET,
+      // The `.env` of a developer may disable it, which no plugin allows.
+      AUTH_DISABLED: 'false',
       PLUGINS: './test/fixtures/plugin/index.mjs',
       PROVIDERS: 'fixture-registry',
     });
@@ -46,7 +50,10 @@ describe('Plugin source (e2e)', () => {
     delete process.env['FIXTURE_COMPANY_NAME'];
   });
 
-  const get = () => request(app.getHttpServer()).get(`/companies/${CODE}`);
+  const get = () =>
+    request(app.getHttpServer())
+      .get(`/companies/${CODE}`)
+      .set('Authorization', authorization());
 
   it('answers from a source which only the configuration names', async () => {
     const first = await get().expect(200);

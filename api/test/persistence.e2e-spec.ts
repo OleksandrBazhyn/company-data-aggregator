@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import { parseEnv } from '../src/config/env.js';
 import { LOG_DESTINATION } from '../src/logging/logging.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { memorySourceState } from './memory-source-state.js';
 
 // Not shared with the other suites: they run in parallel on one database.
@@ -20,6 +21,7 @@ describe('Persistence of a lookup (e2e)', () => {
   async function start() {
     const env = {
       ...parseEnv(process.env),
+      JWT_SECRET: TEST_JWT_SECRET,
       PROVIDERS: ['mock', 'mock-requests'],
       MOCK_FAULT: 'none',
       MOCK_REQUESTS_FAULT: 'none',
@@ -59,7 +61,10 @@ describe('Persistence of a lookup (e2e)', () => {
 
   it('is complete once the application is closed', async () => {
     const first = await start();
-    await request(first.getHttpServer()).get(`/companies/${CODE}`).expect(200);
+    await request(first.getHttpServer())
+      .get(`/companies/${CODE}`)
+      .set('Authorization', authorization())
+      .expect(200);
     // At once: the write has to survive the shutdown.
     await stop();
 

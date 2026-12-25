@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { AuthModule } from './auth/auth.module.js';
 import { parseEnv } from './config/env.js';
 import { LoggingModule } from './logging/logging.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -15,6 +16,7 @@ import { MetricsModule } from './metrics/metrics.module.js';
       validate: (raw) => parseEnv(raw as Record<string, string | undefined>),
     }),
     LoggingModule,
+    AuthModule,
     PrismaModule,
     CompaniesModule,
     HealthModule,

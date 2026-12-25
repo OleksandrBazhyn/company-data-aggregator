@@ -17,6 +17,7 @@ import {
   MockProvider,
   type MockFault,
 } from '../src/providers/mock.provider.js';
+import { authorization, TEST_JWT_SECRET } from './auth.js';
 import { memorySourceState } from './memory-source-state.js';
 
 const CODE = '13572468';
@@ -31,6 +32,7 @@ describe('Snapshots after a restart (e2e)', () => {
     // The environment is read once, when AppModule is imported.
     const env = {
       ...parseEnv(process.env),
+      JWT_SECRET: TEST_JWT_SECRET,
       PROVIDERS: ['mock'],
       MOCK_FAULT: fault,
     };
@@ -52,7 +54,10 @@ describe('Snapshots after a restart (e2e)', () => {
     return app;
   }
 
-  const get = () => request(app!.getHttpServer()).get(`/companies/${CODE}`);
+  const get = () =>
+    request(app!.getHttpServer())
+      .get(`/companies/${CODE}`)
+      .set('Authorization', authorization());
   const prisma = () => app!.get(PrismaService);
   const clean = () =>
     prisma().providerSnapshot.deleteMany({
