@@ -1,22 +1,19 @@
 import { jest } from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
 import { ServiceStart } from '../src/alerts/service-start.js';
 import { AppModule } from '../src/app.module.js';
 import { parseEnv } from '../src/config/env.js';
-import {
-  LOG_DESTINATION,
-  setUpLogging,
-} from '../src/logging/logging.module.js';
+import { setUpApp } from '../src/http/set-up-app.js';
+import { LOG_DESTINATION } from '../src/logging/logging.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { authorization, TEST_JWT_SECRET } from './auth.js';
 
 // Boots the whole application against a real database.
 describe('App (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestExpressApplication;
   let output = '';
 
   beforeEach(async () => {
@@ -39,8 +36,8 @@ describe('App (e2e)', () => {
       .useValue({ write: (line: string) => (output += line) })
       .compile();
 
-    app = moduleFixture.createNestApplication();
-    setUpLogging(app);
+    app = moduleFixture.createNestApplication<NestExpressApplication>();
+    setUpApp(app);
     await app.init();
   });
 
