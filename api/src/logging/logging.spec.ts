@@ -15,6 +15,7 @@ import { Heartbeat } from '../alerts/heartbeat.js';
 import { OutboxSender } from '../alerts/outbox-sender.js';
 import { SourceStateService } from '../alerts/source-state.service.js';
 import { CompaniesModule } from '../companies/companies.module.js';
+import { CompanyRecorder } from '../companies/company-recorder.js';
 import { parseEnv } from '../config/env.js';
 import {
   COMPANY_PROVIDERS,
@@ -104,6 +105,8 @@ describe('logging', () => {
       .useValue({ write: (line: string) => (output += line) })
       .overrideProvider(COMPANY_PROVIDERS)
       .useValue([broken])
+      .overrideProvider(CompanyRecorder)
+      .useValue({})
       // Its store needs the database, and no source is built here.
       .overrideProvider(SourceStateService)
       .useValue({})

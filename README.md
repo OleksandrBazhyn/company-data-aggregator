@@ -31,9 +31,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
 | A source with a login (`mock-requests`, with a made-up one) signs in once for all requests and once more when the session expires; after a failed login it is not tried for 60 s, and at most 50 logins a day are made unless the adapter says otherwise | [`session-manager.spec.ts`](api/src/providers/session-manager.spec.ts), [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts) |
 | A source is switched off by leaving its name out of `PROVIDERS`: it is then never asked, probed or signed in to | [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts) |
+| What a source has just answered (not a cached or a stale copy) is also written behind the request to tables of companies, certificates, licences and VAT status; a missing or empty field keeps the stored value (a company no longer a VAT payer does lose its number) and no row is deleted. Nothing reads these tables yet | [`company-store.e2e-spec.ts`](api/test/company-store.e2e-spec.ts), [`company-recorder.spec.ts`](api/src/companies/company-recorder.spec.ts) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The schema has tables for companies, certificates and licences, but a lookup does not fill them yet. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, auth and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 

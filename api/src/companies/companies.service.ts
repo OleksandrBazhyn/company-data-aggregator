@@ -5,12 +5,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { CompanyRecorder } from './company-recorder.js';
 import { dedupeLicenses } from '../domain/dedupe.js';
 import {
   type CertificateRequest,
   enrichCertificates,
   readableRequests,
 } from '../domain/enrich.js';
+import type { CompanyRecord } from './company-store.js';
 import { certificateStatus, expiryStatus, isIsoDay } from '../domain/status.js';
 import type {
   Certificate,
@@ -30,7 +32,6 @@ import {
   type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
-  type ProviderResult,
 } from '../providers/provider.interface.js';
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
@@ -79,6 +80,7 @@ export class CompaniesService {
     @Inject(COMPANY_PROVIDERS)
     private readonly providers: CompanyDataProvider[],
     private readonly metrics: MetricsService,
+    private readonly recorder: CompanyRecorder,
   ) {}
 
   async lookup(
@@ -106,7 +108,8 @@ export class CompaniesService {
     );
     // An auxiliary source only adds details, so it says nothing about the company.
     const deciding = answers.filter(({ role }) => role !== 'auxiliary');
-    const found = liveFirst(deciding).map(({ data }) => data);
+    const answered = liveFirst(deciding);
+    const found = answered.map(({ data }) => data);
 
     if (found.length === 0) {
       // Only a unanimous "not found" proves that there is no such company.
@@ -121,14 +124,23 @@ export class CompaniesService {
 
     const now = new Date();
     const licenses = found.flatMap((data) => data.licenses ?? []);
-    const certificates = enrichCertificates(
-      found.flatMap((data) => data.certificates ?? []),
-      this.requestsFrom(answers),
+    const name = found.find((data) => data.name)?.name ?? null;
+    const given = found.flatMap((data) => data.certificates ?? []);
+    const requests = this.requestsFrom(answers);
+    const certificates = enrichCertificates(given, requests.all);
+    this.record(
+      code,
+      name,
+      answered,
+      // What only a stale request tells is not stored as just said.
+      requests.fresh.length < requests.all.length
+        ? enrichCertificates(given, requests.fresh)
+        : certificates,
     );
 
     return {
       edrpou: code,
-      name: found.find((data) => data.name)?.name ?? null,
+      name,
       vat: found.find((data) => data.vat)?.vat ?? null,
       licenses,
       modules: summarizeModules(
@@ -149,12 +161,58 @@ export class CompaniesService {
     };
   }
 
-  /** Broken requests must not fail the lookup, and their content is not logged. */
+  /**
+   * Keeps what the sources have just said: a cached or a stale answer is nothing
+   * new, and would only wake the database (D-19). `certificates` are those of
+   * all answers, enriched, in the order of the answers. A source which gives a
+   * name is recorded with the one of the response, so that the stored name does
+   * not change with whichever source was asked this time.
+   */
+  private record(
+    code: string,
+    name: string | null,
+    answered: ReturnType<typeof liveFirst>,
+    certificates: readonly Certificate[],
+  ): void {
+    let next = 0;
+    for (const { name: source, data, ...answer } of answered) {
+      const own = data.certificates;
+      const enriched = own && certificates.slice(next, (next += own.length));
+      if (answer.cached || answer.stale) continue;
+
+      const said: CompanyRecord['data'] = {
+        name: data.name ? (name ?? undefined) : undefined,
+        licenses: data.licenses,
+        certificates: enriched,
+        vat: data.vat,
+      };
+      for (const category of Object.keys(said) as (keyof typeof said)[]) {
+        if (
+          said[category] === undefined ||
+          answer.unavailable?.includes(category)
+        ) {
+          delete said[category];
+        }
+      }
+      this.recorder.record({
+        code,
+        source,
+        fetchedAt: answer.fetchedAt,
+        data: said,
+      });
+    }
+  }
+
+  /**
+   * Broken requests must not fail the lookup, and their content is not logged.
+   * `fresh` leaves out the requests of stale answers.
+   */
   private requestsFrom(
     answers: readonly { name: string; response: ProviderResponse }[],
-  ): CertificateRequest[] {
+  ): { all: CertificateRequest[]; fresh: CertificateRequest[] } {
+    const fresh: CertificateRequest[] = [];
     // The order matters: a live request is preferred to a stale one.
-    return liveFirst(answers).flatMap(({ name, data }) => {
+    const all = liveFirst(answers).flatMap(({ name, data, stale }) => {
       const given: unknown = data.certificateRequests ?? [];
       const list: unknown[] = Array.isArray(given) ? given : [given];
       const readable = readableRequests(list);
@@ -163,8 +221,10 @@ export class CompaniesService {
           `Provider "${name}" gave ${list.length - readable.length} unreadable certificate requests`,
         );
       }
+      if (!stale) fresh.push(...readable);
       return readable;
     });
+    return { all, fresh };
   }
 
   /** Never rejects: one broken source must not fail the whole lookup. */
@@ -206,7 +266,7 @@ export class CompaniesService {
 /** What the sources found, live data first: it wins over stale data. */
 function liveFirst(
   answers: readonly { name: string; response: ProviderResponse }[],
-): { name: string; data: ProviderResult }[] {
+): (Extract<ProviderResponse, { status: 'found' }> & { name: string })[] {
   return answers
     .flatMap(({ name, response }) =>
       response.status === 'found' ? [{ name, ...response }] : [],

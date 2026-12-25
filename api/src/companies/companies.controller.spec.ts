@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { MockProvider } from '../providers/mock.provider.js';
 import { CompaniesController } from './companies.controller.js';
 import { CompaniesModule } from './companies.module.js';
+import { CompanyRecorder } from './company-recorder.js';
 import { type CompanyLookup, CompaniesService } from './companies.service.js';
 
 // Goes through HTTP: a direct method call would skip the route and the pipe.
@@ -152,6 +153,8 @@ describe('GET /companies/:edrpou with the cache', () => {
         CompaniesModule,
       ],
     })
+      .overrideProvider(CompanyRecorder)
+      .useValue({ record: () => undefined })
       .overrideProvider(PrismaService)
       // No database in unit tests: saving a snapshot does nothing.
       .useValue({
