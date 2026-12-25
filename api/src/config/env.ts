@@ -157,6 +157,18 @@ const variables = z.object({
     .default(DEFAULT_REQUEST_DEADLINE_MS),
   // Signs the access tokens; without it every protected request gets 401.
   JWT_SECRET: optional(z.string().min(32, 'must be at least 32 characters')),
+  // Google sign-in: the OAuth client of the web app and the only domain whose
+  // accounts may sign in (D-8). Both or neither.
+  GOOGLE_CLIENT_ID: optional(z.string()),
+  GOOGLE_ALLOWED_DOMAIN: optional(
+    z
+      .string()
+      .toLowerCase()
+      .regex(
+        /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/,
+        'must be a domain name such as example.com',
+      ),
+  ),
   // The bearer token of `/metrics`; without it nobody reads them.
   // A bearer token cannot hold whitespace, so such a one would never match.
   METRICS_TOKEN: optional(
@@ -225,6 +237,14 @@ const envSchema = variables
   .refine((env) => !env.ALERT_WEBHOOK_URL || env.ALERT_WEBHOOK_SECRET, {
     path: ['ALERT_WEBHOOK_SECRET'],
     message: 'is required with ALERT_WEBHOOK_URL',
+  })
+  .refine((env) => !env.GOOGLE_CLIENT_ID || env.GOOGLE_ALLOWED_DOMAIN, {
+    path: ['GOOGLE_ALLOWED_DOMAIN'],
+    message: 'is required with GOOGLE_CLIENT_ID',
+  })
+  .refine((env) => !env.GOOGLE_ALLOWED_DOMAIN || env.GOOGLE_CLIENT_ID, {
+    path: ['GOOGLE_CLIENT_ID'],
+    message: 'is required with GOOGLE_ALLOWED_DOMAIN',
   })
   // Whoever scrapes the metrics must not be able to sign access tokens.
   .refine((env) => !env.METRICS_TOKEN || env.METRICS_TOKEN !== env.JWT_SECRET, {
