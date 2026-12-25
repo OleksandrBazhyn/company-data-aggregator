@@ -8,7 +8,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { DEFAULT_PROVIDER_CONCURRENCY } from '../resilience/limit-provider.js';
 import { RETRY_BASE_DELAY_MS } from '../resilience/retry-provider.js';
 import { httpFailure } from './http-failure.js';
-import { MockProvider } from './mock.provider.js';
+import { MockProvider, MockRequestsProvider } from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -424,6 +424,20 @@ describe('ProvidersModule', () => {
       await jest.advanceTimersByTimeAsync(60_000);
 
       expect(changes()).toEqual(['DEGRADED', 'HEALTHY']);
+    });
+
+    it('neither asks nor signs in to a source left out of PROVIDERS', async () => {
+      const fetch = jest.spyOn(MockRequestsProvider.prototype, 'fetch');
+      const signIn = jest.spyOn(MockRequestsProvider.prototype, 'signIn');
+      source.mockResolvedValue(full);
+      const provider = await start({ PROBE_INTERVAL_MIN: '1' });
+
+      await provider.fetch('12345678');
+      await jest.advanceTimersByTimeAsync(FIRST_PROBE_DELAY_MS + 60_000);
+
+      expect(source).toHaveBeenCalledTimes(3);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(signIn).not.toHaveBeenCalled();
     });
 
     it('asks nothing without a probe code', async () => {

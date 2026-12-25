@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { CompaniesModule } from '../companies/companies.module.js';
+import { CompanyRecorder } from '../companies/company-recorder.js';
 import { parseEnv } from '../config/env.js';
 import { HealthModule } from '../health/health.module.js';
 import {
@@ -71,6 +72,8 @@ describe('GET /metrics', () => {
         MetricsModule,
       ],
     })
+      .overrideProvider(CompanyRecorder)
+      .useValue({ record: () => undefined })
       .overrideProvider(PrismaService)
       .useValue({
         $queryRaw: query,

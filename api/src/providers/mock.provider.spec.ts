@@ -263,4 +263,42 @@ describe('MockRequestsProvider', () => {
       errorClass: 'blocked',
     });
   });
+
+  describe('session', () => {
+    const signIn = () => jest.spyOn(MockRequestsProvider.prototype, 'signIn');
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('signs in once for parallel requests', async () => {
+      const login = signIn();
+      const provider = requests();
+
+      await Promise.all([
+        provider.fetch('12345678'),
+        provider.fetch('87654321'),
+      ]);
+      await provider.fetch('12345678');
+
+      expect(login).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a refused session as expired and pauses the logins', async () => {
+      const login = signIn();
+      const provider = new MockRequestsProvider({
+        fault: 'expired_session',
+        delayMs: 0,
+      });
+      const expired = {
+        status: 'failed',
+        errorClass: 'bad_content',
+        reason: 'auth',
+      };
+
+      await expect(provider.fetch('12345678')).resolves.toEqual(expired);
+      await expect(provider.fetch('12345678')).resolves.toEqual(expired);
+
+      expect(login).toHaveBeenCalledTimes(1);
+    });
+  });
 });
