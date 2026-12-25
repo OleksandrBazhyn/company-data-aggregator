@@ -36,9 +36,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Sources from a module outside of the core are loaded by configuration alone and get the same layers as the mocks | [`plugins.spec.ts`](api/src/providers/plugins.spec.ts), [`plugin.e2e-spec.ts`](api/test/plugin.e2e-spec.ts), [plugins](#plugins) |
 | Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
 | A client over its limit of requests gets `429` with `Retry-After`, guessing tokens included; security headers come with every answer, and CORS is open only to the listed origins | [`rate-limit.spec.ts`](api/src/auth/rate-limit.spec.ts), [`http.e2e-spec.ts`](api/test/http.e2e-spec.ts), [try it](#try-it) |
+| With a Google client configured, an account of one organization domain signs in and gets an access token; the user is made at the first sign-in with the role `USER`; a disabled user is refused | [`sign-in.spec.ts`](api/src/auth/sign-in.spec.ts), [`google-verifier.spec.ts`](api/src/auth/google-verifier.spec.ts), [`google-sign-in.e2e-spec.ts`](api/test/google-sign-in.e2e-spec.ts), [sign in with Google](#sign-in-with-google) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, login (only a [developer script](#try-it) issues tokens) and roles, web UI (`web/` is only a scaffold with a placeholder page), public demo. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, refresh tokens, permissions of the roles, the search view in the [web app](web/README.md), public demo. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -63,7 +64,7 @@ Point platform probes and monitors at `/health/live`: `ready` asks the database 
 
 ## Try it
 
-There is no login yet, so a script signs an access token with `JWT_SECRET`. It lasts 15 minutes:
+For a local run without a Google client a script signs an access token with `JWT_SECRET`. It lasts 15 minutes and belongs to no stored user, so `/auth/me` refuses it:
 
 ```bash
 AUTH="Authorization: Bearer $(docker compose exec -T api npm run -s token)"
@@ -151,6 +152,29 @@ Set `ALERT_WEBHOOK_URL=http://127.0.0.1:8080`, any `ALERT_WEBHOOK_SECRET` of 16 
 `PROBE_CODE` is a company which every enabled source has data about; with the mock, any code but the two reserved ones. The first probe runs 10 s after the start, then one every `PROBE_INTERVAL_MIN` (60). With `MOCK_FAULT=empty`, or `PROBE_CODE=00000000` and the mock working, the source turns `degraded` with no request at all. A source recovers after 3 successful calls, so by probes alone that takes three intervals.
 
 To let the database sleep, the heartbeat goes by the last operation the service happened to make, so a database which fails while the service is idle is noticed only at the next request or probe. Once an operation has failed, the heartbeat asks the database before each call, so the calls come back within a minute or two of the database, traffic or not.
+
+## Sign in with Google
+
+Create an OAuth client of the type "Web application" in Google Cloud (user type **Internal**), and set in `api/.env`:
+
+```bash
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+GOOGLE_ALLOWED_DOMAIN=example.com
+```
+
+Set both or neither: with one of them the service does not start, and without them (or without `JWT_SECRET`) sign-in answers `503` while everything else works.
+
+`POST /auth/google` takes `{ "idToken": "..." }`, the ID token which [Google Identity Services](https://developers.google.com/identity/gsi/web) gives to a web page, and answers `{ "accessToken": "...", "user": { "id", "email", "name", "role" } }`. The signature, audience, issuer and expiry of the token are checked, the email must be verified, and the `hd` claim must be the allowed domain.
+
+| Status | Meaning |
+| --- | --- |
+| `401` | the ID token cannot be trusted |
+| `403` | another domain or none, a disabled user, or an email which belongs to a user of another Google account |
+| `503` | not configured, or Google or the database does not answer |
+
+A user is found by the `sub` of the Google account, so a changed email keeps the same user. At the first sign-in the user is made with the role `USER`; a user who already has that email and no Google account is linked instead, with the role it has. An email of a user linked to another Google account is refused: the address may have been given to somebody else.
+
+`GET /auth/me` answers with the user as stored now. Other routes trust the access token without asking the database, so a user disabled in the meantime keeps them for up to 15 minutes. Attempts count against the rate limit like any other request.
 
 ## Plugins
 
