@@ -225,7 +225,7 @@ npm run lint
 npm run build
 ```
 
-The web app (React, Vite) does not call the API yet. It needs Node.js `^22.22.2`, `^24.15.0` or `>=26.0.0`. Run from `web/`:
+The web app (React, Vite) has the sign-in page ([how to run it](web/README.md)); the search is not built yet. It needs Node.js `^22.22.2`, `^24.15.0` or `>=26.0.0`. Run from `web/`:
 
 ```bash
 npm ci

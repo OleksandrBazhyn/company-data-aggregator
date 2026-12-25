@@ -1,0 +1,44 @@
+import { useMutation } from '@tanstack/react-query';
+import { Navigate } from 'react-router';
+
+import { GoogleButton } from './google-button.js';
+import { signInFailure } from './messages.js';
+import { useSession } from './session.js';
+
+export function LoginPage({ googleClientId }: { googleClientId?: string }) {
+  const { session, notice, automatic, signIn } = useSession();
+  const attempt = useMutation({ mutationFn: signIn });
+
+  if (session) return <Navigate to="/" replace />;
+
+  const message = attempt.error
+    ? signInFailure(attempt.error)
+    : attempt.isPending
+      ? undefined
+      : notice;
+
+  return (
+    <main className="mx-auto flex max-w-sm flex-col items-center gap-4 px-4 py-24 text-center">
+      <p className="text-slate-500">Company Data Aggregator</p>
+      <h1 className="text-2xl font-semibold">Вхід</h1>
+      {message && (
+        <p role="alert" className="text-red-700">
+          {message}
+        </p>
+      )}
+      {googleClientId ? (
+        <GoogleButton
+          clientId={googleClientId}
+          automatic={automatic}
+          onCredential={attempt.mutate}
+        />
+      ) : (
+        <p role="alert">
+          Вхід не налаштований: задайте VITE_GOOGLE_CLIENT_ID у web/.env і
+          перезапустіть web.
+        </p>
+      )}
+      {attempt.isPending && <p role="status">Входимо…</p>}
+    </main>
+  );
+}
