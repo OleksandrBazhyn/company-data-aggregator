@@ -11,6 +11,7 @@ describe('parseEnv', () => {
       LOG_LEVEL: 'info',
       PROVIDERS: ['mock', 'mock-requests'],
       PLUGINS: [],
+      AUTH_DISABLED: false,
       MOCK_FAULT: 'none',
       MOCK_REQUESTS_FAULT: 'none',
       BREAKER_FAILURES: 5,
@@ -287,6 +288,68 @@ describe('parseEnv', () => {
 
       expect(parse).toThrow('HEARTBEAT_URL');
       expect(parse).not.toThrow('monitor.example');
+    });
+  });
+
+  describe('authentication', () => {
+    const demo = { ...base, NODE_ENV: 'development', AUTH_DISABLED: 'true' };
+
+    it.each([
+      ['JWT_SECRET', 32],
+      ['METRICS_TOKEN', 16],
+    ])('refuses a short %s without showing it', (name, length) => {
+      const short = 'q'.repeat(length - 1);
+
+      expect(() => parseEnv({ ...base, [name]: short })).toThrow(name);
+      expect(() => parseEnv({ ...base, [name]: short })).not.toThrow(short);
+      expect(() => parseEnv({ ...base, [name]: `${short}q` })).not.toThrow();
+    });
+
+    it('refuses one value for both secrets without showing it', () => {
+      const secret = 'q'.repeat(32);
+      const parse = () =>
+        parseEnv({ ...base, JWT_SECRET: secret, METRICS_TOKEN: secret });
+
+      expect(parse).toThrow(/METRICS_TOKEN: must differ from JWT_SECRET/);
+      expect(parse).not.toThrow(secret);
+    });
+
+    it.each([' ', '\t', '\n'])(
+      'refuses a METRICS_TOKEN with whitespace %j',
+      (space) => {
+        const token = `invented-metrics${space}token`;
+
+        expect(() => parseEnv({ ...base, METRICS_TOKEN: token })).toThrow(
+          /METRICS_TOKEN/,
+        );
+        expect(() => parseEnv({ ...base, METRICS_TOKEN: token })).not.toThrow(
+          /invented/,
+        );
+      },
+    );
+
+    it('takes an empty secret as not set', () => {
+      expect(
+        parseEnv({ ...base, JWT_SECRET: '', AUTH_DISABLED: '' }),
+      ).toMatchObject({ JWT_SECRET: undefined, AUTH_DISABLED: false });
+    });
+
+    it('lets authentication be disabled for a demo on the mocks', () => {
+      expect(parseEnv(demo).AUTH_DISABLED).toBe(true);
+    });
+
+    it.each([
+      ['in production', { NODE_ENV: 'production' }],
+      ['with NODE_ENV not set', { NODE_ENV: undefined }],
+      ['with a plugin', { PLUGINS: './plugins/a.mjs' }],
+    ])('does not start with authentication disabled %s', (_, changes) => {
+      expect(() => parseEnv({ ...demo, ...changes })).toThrow(/AUTH_DISABLED/);
+    });
+
+    it('takes only true or false for AUTH_DISABLED', () => {
+      expect(() => parseEnv({ ...demo, AUTH_DISABLED: 'yes' })).toThrow(
+        /AUTH_DISABLED/,
+      );
     });
   });
 });

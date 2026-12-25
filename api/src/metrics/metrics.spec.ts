@@ -22,6 +22,7 @@ import { MetricsModule, setUpMetrics } from './metrics.module.js';
 
 const CODE = '12345678';
 const TAX_NUMBER = '1234567890';
+const METRICS_TOKEN = 'invented-metrics-token';
 
 describe('GET /metrics', () => {
   let app: INestApplication<App>;
@@ -29,7 +30,12 @@ describe('GET /metrics', () => {
   let source: jest.Spied<MockProvider['fetch']>;
   const query = jest.fn<() => Promise<unknown>>();
 
-  const get = (path: string) => request(app.getHttpServer()).get(path);
+  const get = (path: string) => {
+    const pending = request(app.getHttpServer()).get(path);
+    return path === '/metrics'
+      ? pending.set('Authorization', `Bearer ${METRICS_TOKEN}`)
+      : pending;
+  };
   const scrape = async () => (await get('/metrics').expect(200)).text;
 
   /** The value of one series, `undefined` if there is no such series. */
@@ -63,6 +69,7 @@ describe('GET /metrics', () => {
             parseEnv({
               DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
               BREAKER_FAILURES: '2',
+              METRICS_TOKEN,
             }),
         }),
         LoggingModule,

@@ -1,6 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { createTemporaryDatabase } from './temporary-database.js';
 
 // Runs the real `main.ts`: what it does when the start fails is invisible to a
 // test that builds the application itself.
@@ -84,4 +88,116 @@ describe('main (e2e)', () => {
     expect(run.status).toBe(1);
     expect(run.stdout).toContain('by-path, by-package');
   }, 60_000);
+
+  async function freePort(): Promise<number> {
+    const server = createServer().listen(0);
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    server.close();
+    return port;
+  }
+
+  /** Runs the built service until `use` is done. */
+  async function serve(
+    env: Record<string, string>,
+    use: (url: string) => Promise<void>,
+  ): Promise<string> {
+    const database = await createTemporaryDatabase();
+    const port = await freePort();
+    const child = spawn(process.execPath, [join(dir, 'main.js')], {
+      cwd: dir,
+      env: {
+        DATABASE_URL: database.url,
+        PORT: String(port),
+        ...env,
+      },
+    });
+    // Now: a process which is already gone emits nothing more.
+    const closed = once(child, 'close');
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    const url = `http://127.0.0.1:${port}`;
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        const up = await fetch(`${url}/health/live`).catch(() => undefined);
+        if (up?.ok) break;
+        if (attempt === 500 || child.exitCode !== null) {
+          throw new Error(`Did not start:\n${output}`);
+        }
+        await pause(20);
+      }
+      await use(url);
+    } finally {
+      child.kill();
+      await closed;
+      await database.drop();
+    }
+    return output;
+  }
+
+  const status = async (url: string, token?: string) => {
+    const headers: Record<string, string> = token
+      ? { authorization: `Bearer ${token}` }
+      : {};
+    return (await fetch(url, { headers })).status;
+  };
+
+  it('takes the token of the dev script and shows the docs in development', async () => {
+    const secrets = {
+      JWT_SECRET: 'invented-jwt-secret-of-the-main-test',
+      METRICS_TOKEN: 'invented-metrics-token',
+    };
+    const token = execFileSync(
+      process.execPath,
+      [join(dir, 'auth/dev-token.js')],
+      { cwd: dir, env: secrets, encoding: 'utf8' },
+    ).trim();
+
+    const output = await serve(
+      { ...secrets, NODE_ENV: 'development' },
+      async (url) => {
+        const company = `${url}/companies/12345678`;
+        expect(await status(company)).toBe(401);
+        expect(await status(company, token)).toBe(200);
+        expect(await status(`${url}/metrics`)).toBe(401);
+        expect(await status(`${url}/metrics`, secrets.METRICS_TOKEN)).toBe(200);
+        expect(await status(`${url}/docs`)).toBe(200);
+        const docs = await fetch(`${url}/docs-json`);
+        expect(await docs.json()).toMatchObject({
+          components: { securitySchemes: { bearer: { scheme: 'bearer' } } },
+          paths: {
+            '/companies/{edrpou}': { get: { security: [{ bearer: [] }] } },
+          },
+        });
+      },
+    );
+
+    for (const secret of [...Object.values(secrets), token.split('.')[1]]) {
+      expect(output).not.toContain(secret);
+    }
+  }, 60_000);
+
+  it('serves no docs in production and starts closed without a secret', async () => {
+    const output = await serve({}, async (url) => {
+      for (const path of ['/docs', '/docs-json', '/docs-yaml']) {
+        expect(await status(`${url}${path}`)).toBe(404);
+      }
+      expect(await status(`${url}/companies/12345678`)).toBe(401);
+    });
+
+    expect(output).toContain('JWT_SECRET is not set');
+  }, 60_000);
+
+  it('issues no token without a secret', () => {
+    const run = spawnSync(process.execPath, [join(dir, 'auth/dev-token.js')], {
+      cwd: dir,
+      env: {},
+      encoding: 'utf8',
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('JWT_SECRET');
+  });
 });

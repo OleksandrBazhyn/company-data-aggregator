@@ -23,14 +23,18 @@ async function bootstrap() {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
   app.enableShutdownHooks();
 
-  const options = new DocumentBuilder()
-    .setTitle('Company Data Aggregator')
-    .setVersion('0.1.0')
-    .build();
+  // Swagger answers ahead of the guards, so in production it is not there.
+  if (config.get('NODE_ENV', { infer: true }) !== 'production') {
+    const options = new DocumentBuilder()
+      .setTitle('Company Data Aggregator')
+      .setVersion('0.1.0')
+      .addBearerAuth()
+      .build();
 
-  SwaggerModule.setup('docs', app, () =>
-    SwaggerModule.createDocument(app, options),
-  );
+    SwaggerModule.setup('docs', app, () =>
+      SwaggerModule.createDocument(app, options),
+    );
+  }
 
   await app.listen(config.get('PORT', { infer: true }));
 }

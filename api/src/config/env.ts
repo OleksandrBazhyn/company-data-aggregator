@@ -99,6 +99,20 @@ const variables = z.object({
     .min(1)
     .max(600_000)
     .default(DEFAULT_REQUEST_DEADLINE_MS),
+  // Signs the access tokens; without it every protected request gets 401.
+  JWT_SECRET: optional(z.string().min(32, 'must be at least 32 characters')),
+  // The bearer token of `/metrics`; without it nobody reads them.
+  // A bearer token cannot hold whitespace, so such a one would never match.
+  METRICS_TOKEN: optional(
+    z
+      .string()
+      .min(16, 'must be at least 16 characters')
+      .regex(/^\S+$/, 'must not hold whitespace'),
+  ),
+  // For a local demo on the mocks only.
+  AUTH_DISABLED: optional(z.enum(['true', 'false'])).transform(
+    (value) => value === 'true',
+  ),
   // Where alerts are posted (docs/alerts-contract.md); none are sent without it.
   ALERT_WEBHOOK_URL: httpUrl,
   // Signs the alerts, so that the receiver can tell they are from here.
@@ -130,13 +144,26 @@ const variables = z.object({
   MOCK_REQUESTS_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
 
-const envSchema = variables.refine(
-  (env) => !env.ALERT_WEBHOOK_URL || env.ALERT_WEBHOOK_SECRET,
-  {
+const envSchema = variables
+  .refine((env) => !env.ALERT_WEBHOOK_URL || env.ALERT_WEBHOOK_SECRET, {
     path: ['ALERT_WEBHOOK_SECRET'],
     message: 'is required with ALERT_WEBHOOK_URL',
-  },
-);
+  })
+  // Whoever scrapes the metrics must not be able to sign access tokens.
+  .refine((env) => !env.METRICS_TOKEN || env.METRICS_TOKEN !== env.JWT_SECRET, {
+    path: ['METRICS_TOKEN'],
+    message: 'must differ from JWT_SECRET',
+  })
+  // Real sources are never open to whoever can reach the port.
+  .refine(
+    (env) =>
+      !env.AUTH_DISABLED ||
+      (env.NODE_ENV !== 'production' && env.PLUGINS.length === 0),
+    {
+      path: ['AUTH_DISABLED'],
+      message: 'is not allowed in production or with PLUGINS',
+    },
+  );
 
 export type Env = Readonly<z.infer<typeof envSchema>>;
 

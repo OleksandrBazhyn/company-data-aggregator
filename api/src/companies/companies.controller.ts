@@ -1,8 +1,9 @@
 import { Controller, Get, Param, ParseBoolPipe, Query } from '@nestjs/common';
-import { ApiQuery } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { CompaniesService } from './companies.service.js';
 import { EdrpouPipe } from './edrpou.pipe.js';
 
+@ApiBearerAuth()
 @Controller('companies')
 export class CompaniesController {
   constructor(private readonly companiesService: CompaniesService) {}
