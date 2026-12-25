@@ -33,7 +33,7 @@ export interface ProviderPlugin {
 export type ModuleLoader = (specifier: string) => Promise<unknown>;
 
 // A name goes into cache keys, metric labels, database rows and the API answer.
-const SOURCE_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+export const SOURCE_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 const MAX_TIMEOUT_MS = 600_000;
 
 // Records, so that a new value cannot be left out.
