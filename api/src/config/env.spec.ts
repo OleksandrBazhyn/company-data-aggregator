@@ -446,4 +446,53 @@ describe('parseEnv', () => {
       expect(parse).not.toThrow('hunter2');
     });
   });
+
+  describe('Google sign-in', () => {
+    const google = {
+      GOOGLE_CLIENT_ID: 'invented-client.apps.googleusercontent.com',
+      GOOGLE_ALLOWED_DOMAIN: 'Org.Example',
+    };
+
+    it('is off without both variables, also empty ones', () => {
+      for (const env of [
+        parseEnv(base),
+        parseEnv({
+          ...base,
+          GOOGLE_CLIENT_ID: '',
+          GOOGLE_ALLOWED_DOMAIN: '',
+        }),
+      ]) {
+        expect(env.GOOGLE_CLIENT_ID).toBeUndefined();
+        expect(env.GOOGLE_ALLOWED_DOMAIN).toBeUndefined();
+      }
+    });
+
+    it('takes the domain in lower case', () => {
+      expect(parseEnv({ ...base, ...google })).toMatchObject({
+        GOOGLE_CLIENT_ID: google.GOOGLE_CLIENT_ID,
+        GOOGLE_ALLOWED_DOMAIN: 'org.example',
+      });
+    });
+
+    it.each(['GOOGLE_CLIENT_ID', 'GOOGLE_ALLOWED_DOMAIN'] as const)(
+      'does not start with %s alone',
+      (name) => {
+        expect(() => parseEnv({ ...base, [name]: google[name] })).toThrow(
+          /GOOGLE_/,
+        );
+      },
+    );
+
+    it.each([
+      '@org.example',
+      'https://org.example',
+      'org',
+      'a.example,b.example',
+      '*.org.example',
+    ])('rejects the domain %p', (domain) => {
+      expect(() =>
+        parseEnv({ ...base, ...google, GOOGLE_ALLOWED_DOMAIN: domain }),
+      ).toThrow('GOOGLE_ALLOWED_DOMAIN');
+    });
+  });
 });

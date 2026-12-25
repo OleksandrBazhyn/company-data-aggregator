@@ -1,4 +1,4 @@
-// Stands in for the login, which does not exist yet (AUTH-2).
+// For a local run without a Google client: a token of no stored user.
 import { randomUUID } from 'node:crypto';
 import { signAccessToken } from './access-token.js';
 
