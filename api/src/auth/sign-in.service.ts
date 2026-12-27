@@ -12,6 +12,7 @@ import { Prisma, type User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { signAccessToken } from './access-token.js';
 import { type GoogleIdentity, GoogleTokenVerifier } from './google-verifier.js';
+import { type RefreshToken, Sessions } from './sessions.js';
 
 /** What a signed-in caller is told about itself. */
 export type Profile = Pick<User, 'id' | 'email' | 'name' | 'role'>;
@@ -22,6 +23,12 @@ const profile = ({ id, email, name, role }: User): Profile => ({
   name,
   role,
 });
+
+export interface SignedIn {
+  accessToken: string;
+  refresh: RefreshToken;
+  user: Profile;
+}
 
 // Errors are logged by name and code only: their text may quote an email.
 const describe = (error: unknown) =>
@@ -43,11 +50,14 @@ export class SignInService {
     private readonly prisma: PrismaService,
     private readonly verifier: GoogleTokenVerifier,
     private readonly config: ConfigService<Env, true>,
+    private readonly sessions: Sessions,
   ) {}
 
+  /** `previous`: the refresh token the browser still holds. */
   async signInWithGoogle(
     idToken: string,
-  ): Promise<{ accessToken: string; user: Profile }> {
+    previous?: string,
+  ): Promise<SignedIn> {
     const clientId = this.config.get('GOOGLE_CLIENT_ID', { infer: true });
     const domain = this.config.get('GOOGLE_ALLOWED_DOMAIN', { infer: true });
     const secret = this.config.get('JWT_SECRET', { infer: true });
@@ -60,11 +70,41 @@ export class SignInService {
       throw new ForbiddenException('This account may not sign in');
     }
 
-    const user = await this.withDatabase(() => this.userOf(identity));
-    return {
-      accessToken: signAccessToken(secret, user),
-      user: profile(user),
-    };
+    const { user, refresh } = await this.withDatabase(async () => {
+      const user = await this.userOf(identity);
+      // Its cookie is about to be replaced. First, as reuse ends every session.
+      if (previous) await this.endSession(previous);
+      return { user, refresh: await this.sessions.start(user.id) };
+    });
+    return this.signedIn(secret, user, refresh);
+  }
+
+  /** With the user as stored now, so a changed role takes effect. */
+  async refresh(token: string | undefined): Promise<SignedIn> {
+    const secret = this.config.get('JWT_SECRET', { infer: true });
+    if (!secret) {
+      throw new ServiceUnavailableException('Sign-in is not configured');
+    }
+    if (!token) throw new UnauthorizedException();
+
+    const rotation = await this.withDatabase(() => this.sessions.rotate(token));
+    if (rotation.outcome === 'rotated') {
+      return this.signedIn(secret, rotation.user, rotation.refresh);
+    }
+    if (rotation.outcome === 'disabled') {
+      throw new ForbiddenException('This account may not sign in');
+    }
+    if (rotation.outcome === 'reused') this.reportReuse(rotation.userId);
+    throw new UnauthorizedException();
+  }
+
+  async signOut(token: string | undefined): Promise<void> {
+    if (token) await this.withDatabase(() => this.endSession(token));
+  }
+
+  private async endSession(token: string): Promise<void> {
+    const reused = await this.sessions.end(token);
+    if (reused) this.reportReuse(reused);
   }
 
   /** As stored now, unlike the access token, which is up to 15 minutes old. */
@@ -76,6 +116,24 @@ export class SignInService {
       throw new ForbiddenException('This account may not sign in');
     }
     return profile(user);
+  }
+
+  private signedIn(
+    secret: string,
+    user: User,
+    refresh: RefreshToken,
+  ): SignedIn {
+    return {
+      accessToken: signAccessToken(secret, user),
+      refresh,
+      user: profile(user),
+    };
+  }
+
+  private reportReuse(userId: string): void {
+    this.logger.warn(
+      `A used refresh token came back: every session of user ${userId} is ended`,
+    );
   }
 
   private async identify(

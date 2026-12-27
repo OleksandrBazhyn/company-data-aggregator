@@ -36,6 +36,7 @@ export async function request<T>(
     const retryAfter = Number(response.headers.get('Retry-After'));
     throw new ApiError(response.status, retryAfter || undefined);
   }
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
@@ -53,12 +54,33 @@ export function asUser(value: unknown): User {
   return user as User;
 }
 
-export async function signInWithGoogle(idToken: string): Promise<Session> {
-  const session = await request<Partial<Session>>('/auth/google', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+// The API takes a request with the cookie only with a header which a form of
+// another page of the site cannot add.
+const COOKIE_REQUEST = {
+  method: 'POST',
+  headers: { 'X-Requested-With': 'web' },
+};
+
+async function session(path: string, init: RequestInit): Promise<Session> {
+  const answer = await request<Partial<Session>>(path, init);
+  if (!answer.accessToken) throw new Error('The API gave no session');
+  return { accessToken: answer.accessToken, user: asUser(answer.user) };
+}
+
+export const signInWithGoogle = (idToken: string) =>
+  session('/auth/google', {
+    ...COOKIE_REQUEST,
+    headers: {
+      ...COOKIE_REQUEST.headers,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ idToken }),
   });
-  if (!session.accessToken) throw new Error('The API gave no session');
-  return { accessToken: session.accessToken, user: asUser(session.user) };
-}
+
+// A reload must not cancel these before the answer has set or cleared the cookie.
+const OUTLIVES_PAGE = { ...COOKIE_REQUEST, keepalive: true };
+
+/** Trades the refresh cookie for a new access token. */
+export const refreshSession = () => session('/auth/refresh', OUTLIVES_PAGE);
+
+export const logout = () => request<void>('/auth/logout', OUTLIVES_PAGE);

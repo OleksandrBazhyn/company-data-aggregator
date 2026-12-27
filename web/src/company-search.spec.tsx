@@ -126,6 +126,8 @@ beforeEach(() => {
       return json({ accessToken: `token-${sessions}`, user: profile() });
     }
     if (path === '/api/auth/me') return json(profile());
+    if (path === '/api/auth/refresh') return json({}, 401);
+    if (path === '/api/auth/logout') return new Response(null, { status: 204 });
     asked(path, init);
     return companies(path);
   });

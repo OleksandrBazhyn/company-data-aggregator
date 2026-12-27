@@ -6,10 +6,10 @@ import { signInFailure } from './messages.js';
 import { useSession } from './session.js';
 
 export function LoginPage({ googleClientId }: { googleClientId?: string }) {
-  const { session, notice, automatic, signIn } = useSession();
+  const { user, notice, unknown, automatic, signIn, restore } = useSession();
   const attempt = useMutation({ mutationFn: signIn });
 
-  if (session) return <Navigate to="/" replace />;
+  if (user) return <Navigate to="/" replace />;
 
   const message = attempt.error
     ? signInFailure(attempt.error)
@@ -25,6 +25,15 @@ export function LoginPage({ googleClientId }: { googleClientId?: string }) {
         <p role="alert" className="text-red-700">
           {message}
         </p>
+      )}
+      {unknown && (
+        <button
+          type="button"
+          className="cursor-pointer rounded border border-slate-300 px-3 py-1 hover:bg-slate-100"
+          onClick={restore}
+        >
+          Спробувати ще раз
+        </button>
       )}
       {googleClientId ? (
         <GoogleButton

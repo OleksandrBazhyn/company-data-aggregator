@@ -37,9 +37,10 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
 | A client over its limit of requests gets `429` with `Retry-After`, guessing tokens included; security headers come with every answer, and CORS is open only to the listed origins | [`rate-limit.spec.ts`](api/src/auth/rate-limit.spec.ts), [`http.e2e-spec.ts`](api/test/http.e2e-spec.ts), [try it](#try-it) |
 | With a Google client configured, an account of one organization domain signs in and gets an access token; the user is made at the first sign-in with the role `USER`; a disabled user is refused | [`sign-in.spec.ts`](api/src/auth/sign-in.spec.ts), [`google-verifier.spec.ts`](api/src/auth/google-verifier.spec.ts), [`google-sign-in.e2e-spec.ts`](api/test/google-sign-in.e2e-spec.ts), [sign in with Google](#sign-in-with-google) |
+| The sign-in also sets a refresh token in an `HttpOnly` cookie, valid for 7 days (30 from the sign-in at most) and replaced at every use; a used one coming back (beyond a 60 s allowance for a lost answer) ends every session of the user | [`refresh.e2e-spec.ts`](api/test/refresh.e2e-spec.ts), [sessions](#sessions) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, refresh tokens, permissions of the roles, public demo. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles, public demo. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -164,7 +165,7 @@ GOOGLE_ALLOWED_DOMAIN=example.com
 
 Set both or neither: with one of them the service does not start, and without them (or without `JWT_SECRET`) sign-in answers `503` while everything else works.
 
-`POST /auth/google` takes `{ "idToken": "..." }`, the ID token which [Google Identity Services](https://developers.google.com/identity/gsi/web) gives to a web page, and answers `{ "accessToken": "...", "user": { "id", "email", "name", "role" } }`. The signature, audience, issuer and expiry of the token are checked, the email must be verified, and the `hd` claim must be the allowed domain.
+`POST /auth/google` takes `{ "idToken": "..." }`, the ID token which [Google Identity Services](https://developers.google.com/identity/gsi/web) gives to a web page, and the header `X-Requested-With` (any value). It answers `{ "accessToken": "...", "user": { "id", "email", "name", "role" } }`. The signature, audience, issuer and expiry of the token are checked, the email must be verified, and the `hd` claim must be the allowed domain.
 
 | Status | Meaning |
 | --- | --- |
@@ -175,6 +176,17 @@ Set both or neither: with one of them the service does not start, and without th
 A user is found by the `sub` of the Google account, so a changed email keeps the same user. At the first sign-in the user is made with the role `USER`; a user who already has that email and no Google account is linked instead, with the role it has. An email of a user linked to another Google account is refused: the address may have been given to somebody else.
 
 `GET /auth/me` answers with the user as stored now. Other routes trust the access token without asking the database, so a user disabled in the meantime keeps them for up to 15 minutes. Attempts count against the rate limit like any other request.
+
+### Sessions
+
+Sign-in also sets the cookie `__Host-refresh` (`HttpOnly`, `Secure`, `SameSite=Strict`): 32 random bytes, of which the database holds only the SHA-256. Its lifetime of 7 days starts anew with every use, but no session lasts more than 30 days from the sign-in: a refresh does not ask Google, so somebody removed there and not disabled here (`isActive=false`) stays in until then.
+
+| Route | Does | Answers |
+| --- | --- | --- |
+| `POST /auth/refresh` | replaces the token and answers like the sign-in, with the user as stored now | `401` no valid token, `403` disabled user (the sessions end), `503` the database does not answer (the cookie stays) |
+| `POST /auth/logout` | ends this session and clears the cookie | `204`, also without a session; `503` the session is still open |
+
+A token is good for one use: when a used one comes back, somebody has a copy, so every session of the user ends. The exception is for a lost answer: within 60 s of its use, and while nothing that followed it has been used, a token is answered again (a logout with it ends only that sign-in), and the successor it replaces counts as used. A sign-in ends the session of the cookie it replaces. All three routes refuse a request without `X-Requested-With` with `403`: `SameSite` lets a page of a sibling subdomain send the cookie, but not add that header without a preflight. `CORS_ORIGINS` does not allow credentials, so a web page on another origin cannot keep a session. The browser takes the cookie only over HTTPS, or from `localhost`.
 
 ## Plugins
 

@@ -97,6 +97,7 @@ describe('Google sign-in (e2e)', () => {
     verify.mockResolvedValueOnce(identity);
     return request(app.getHttpServer())
       .post('/auth/google')
+      .set('X-Requested-With', 'e2e')
       .send({ idToken: 'invented-id-token' });
   };
   const me = (accessToken: string) =>
@@ -122,7 +123,12 @@ describe('Google sign-in (e2e)', () => {
     );
 
     expect(Object.keys(paths)).toEqual(
-      expect.arrayContaining(['/auth/google', '/auth/me']),
+      expect.arrayContaining([
+        '/auth/google',
+        '/auth/refresh',
+        '/auth/logout',
+        '/auth/me',
+      ]),
     );
     expect(Object.keys(components?.schemas ?? {})).toEqual(
       expect.arrayContaining(['GoogleSignInDto', 'SignedInDto', 'ProfileDto']),
@@ -184,6 +190,7 @@ describe('Google sign-in (e2e)', () => {
       Array.from({ length: count }, () =>
         request(app.getHttpServer())
           .post('/auth/google')
+          .set('X-Requested-With', 'e2e')
           .send({ idToken: 'invented-id-token' }),
       ),
     );

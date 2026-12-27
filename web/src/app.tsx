@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
 import { HomePage } from './home-page.js';
 import { LoginPage } from './login-page.js';
-import { SessionProvider } from './session.js';
+import { SessionProvider, useSession } from './session.js';
 
 export function App({ googleClientId }: { googleClientId?: string }) {
   const [queries] = useState(
@@ -21,17 +21,32 @@ export function App({ googleClientId }: { googleClientId?: string }) {
   return (
     <QueryClientProvider client={queries}>
       <SessionProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route
-              path="/login"
-              element={<LoginPage googleClientId={googleClientId} />}
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
+        <Pages googleClientId={googleClientId} />
       </SessionProvider>
     </QueryClientProvider>
+  );
+}
+
+function Pages({ googleClientId }: { googleClientId?: string }) {
+  const { restoring } = useSession();
+  // No page yet: the sign-in page would have Google prompt the user.
+  if (restoring) {
+    return (
+      <p role="status" className="px-4 py-24 text-center">
+        Відновлюємо сесію…
+      </p>
+    );
+  }
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route
+          path="/login"
+          element={<LoginPage googleClientId={googleClientId} />}
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
   );
 }
