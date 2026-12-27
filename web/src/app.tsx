@@ -1,11 +1,37 @@
-export function App() {
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+
+import { HomePage } from './home-page.js';
+import { LoginPage } from './login-page.js';
+import { SessionProvider } from './session.js';
+
+export function App({ googleClientId }: { googleClientId?: string }) {
+  const [queries] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          // Offline must show an error, not leave the request waiting.
+          queries: { retry: false, networkMode: 'always' },
+          mutations: { networkMode: 'always' },
+        },
+      }),
+  );
+
   return (
-    <main>
-      <h1>Company Data Aggregator</h1>
-      <p>
-        There is no user interface yet. For now, companies are looked up through
-        the API.
-      </p>
-    </main>
+    <QueryClientProvider client={queries}>
+      <SessionProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route
+              path="/login"
+              element={<LoginPage googleClientId={googleClientId} />}
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </SessionProvider>
+    </QueryClientProvider>
   );
 }
