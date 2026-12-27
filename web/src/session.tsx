@@ -25,6 +25,9 @@ interface SessionContext extends State {
   end: (accessToken: string, notice?: string) => void;
   /** A request as the signed-in user; a rejected token ends the session. */
   api: <T>(path: string) => Promise<T>;
+  /** Keeps the searched code over a new sign-in of the same user. */
+  remember: (code?: string) => void;
+  recall: () => string | undefined;
 }
 
 const Context = createContext<SessionContext | undefined>(undefined);
@@ -37,6 +40,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Read by answers which may come long after the render that asked.
   const current = useRef<string>(undefined);
   const ended = useRef(0);
+  // A tax number is personal data: in memory only, and only for who typed it.
+  const searched = useRef<{ userId?: string; code?: string }>({});
 
   // The first answer wins, and none which was asked for before a session ended.
   const signIn = useCallback(async (idToken: string) => {
@@ -44,6 +49,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const session = await signInWithGoogle(idToken);
     if (current.current || ended.current !== endedBefore) return;
     current.current = session.accessToken;
+    if (searched.current.userId !== session.user.id) {
+      searched.current = { userId: session.user.id };
+    }
     setState({ session, automatic: false });
   }, []);
 
@@ -74,8 +82,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [token, end],
   );
 
+  const remember = useCallback((code?: string) => {
+    searched.current.code = code;
+  }, []);
+  const recall = useCallback(() => searched.current.code, []);
+
   return (
-    <Context value={{ ...state, signIn, end, api }}>{children}</Context>
+    <Context value={{ ...state, signIn, end, api, remember, recall }}>
+      {children}
+    </Context>
   );
 }
 

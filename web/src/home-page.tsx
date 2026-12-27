@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate } from 'react-router';
 
 import { ApiError, asUser, type Session } from './api.js';
+import { CompanySearch } from './company-search.js';
 import { ACCESS_DENIED, requestFailure } from './messages.js';
 import { useSession } from './session.js';
 
@@ -15,7 +16,7 @@ export function HomePage() {
 }
 
 function Shell({ session }: { session: Session }) {
-  const { api, end } = useSession();
+  const { api, end, remember } = useSession();
   // As stored now: the user may have been disabled or renamed since sign-in.
   const profile = useQuery({
     queryKey: ['me', session.accessToken],
@@ -34,6 +35,7 @@ function Shell({ session }: { session: Session }) {
 
   const signOut = () => {
     window.google?.accounts.id.disableAutoSelect();
+    remember(undefined);
     end(session.accessToken);
   };
 
@@ -52,12 +54,13 @@ function Shell({ session }: { session: Session }) {
           </button>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-6">
+      <main className="mx-auto max-w-7xl px-4 py-6">
         {profile.error && (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="mb-4 text-red-700">
             {requestFailure(profile.error)}
           </p>
         )}
+        <CompanySearch session={session} />
       </main>
     </>
   );
