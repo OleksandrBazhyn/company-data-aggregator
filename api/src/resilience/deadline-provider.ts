@@ -37,6 +37,7 @@ export class DeadlineProvider implements CompanyDataProvider {
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
   readonly timeoutMs: number;
+  readonly concurrency?: number;
   private readonly logger = new Logger(DeadlineProvider.name);
 
   constructor(
@@ -48,6 +49,7 @@ export class DeadlineProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.concurrency = provider.concurrency;
     this.timeoutMs = deadlineMs + DEADLINE_SLACK_MS;
   }
 

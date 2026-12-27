@@ -129,6 +129,20 @@ describe('ProvidersModule', () => {
     });
   });
 
+  it('tells how many calls a source takes at once through its layers', async () => {
+    Object.defineProperty(MockProvider.prototype, 'concurrency', {
+      value: 1,
+      configurable: true,
+    });
+    try {
+      const [mock] = await load('mock');
+
+      expect(mock!.concurrency).toBe(1);
+    } finally {
+      Reflect.deleteProperty(MockProvider.prototype, 'concurrency');
+    }
+  });
+
   it('fails on startup for an unknown provider', async () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
   });

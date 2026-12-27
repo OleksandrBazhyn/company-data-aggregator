@@ -27,6 +27,7 @@ export class SingleFlightProvider implements CompanyDataProvider {
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
   readonly timeoutMs?: number;
+  readonly concurrency?: number;
   /** The call a new request may join, by company code. */
   private readonly flights = new Map<string, Flight>();
 
@@ -35,6 +36,7 @@ export class SingleFlightProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.concurrency = provider.concurrency;
     this.timeoutMs = provider.timeoutMs;
   }
 

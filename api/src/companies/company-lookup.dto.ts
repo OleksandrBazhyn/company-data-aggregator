@@ -20,12 +20,35 @@ import type {
 import type { CompanyLookup, Origin } from './companies.service.js';
 
 /** Every member of a union: a missing or an unknown one does not compile. */
-const members = <T extends string>(all: Record<T, true>) =>
+export const members = <T extends string>(all: Record<T, true>) =>
   Object.keys(all) as T[];
 
 const EXPIRY = { active: true, expiring: true, expired: true } as const;
 
 const DAY = '`YYYY-MM-DD`, as the source gave it';
+
+export const DATA_CATEGORIES = members<DataCategory>({
+  name: true,
+  licenses: true,
+  certificates: true,
+  certificateRequests: true,
+  vat: true,
+});
+
+export const ERROR_CLASSES = members<ProviderErrorClass>({
+  transient: true,
+  blocked: true,
+  bad_content: true,
+  our_fault: true,
+});
+
+export const FAILURE_REASONS = members<ProviderFailureReason>({
+  timeout: true,
+  network: true,
+  http: true,
+  parse: true,
+  auth: true,
+});
 
 export class VatInfoDto {
   @ApiProperty()
@@ -165,37 +188,20 @@ export class SourceStateDto {
     type: 'array',
     items: {
       type: 'string',
-      enum: members<DataCategory>({
-        name: true,
-        licenses: true,
-        certificates: true,
-        certificateRequests: true,
-        vat: true,
-      }),
+      enum: DATA_CATEGORIES,
     },
     description: 'What a `partial` answer is without',
   })
   unavailable?: readonly DataCategory[];
 
   @ApiPropertyOptional({
-    enum: members<ProviderErrorClass>({
-      transient: true,
-      blocked: true,
-      bad_content: true,
-      our_fault: true,
-    }),
+    enum: ERROR_CLASSES,
     description: 'Why there is no data, or why it is stale',
   })
   errorClass?: ProviderErrorClass;
 
   @ApiPropertyOptional({
-    enum: members<ProviderFailureReason>({
-      timeout: true,
-      network: true,
-      http: true,
-      parse: true,
-      auth: true,
-    }),
+    enum: FAILURE_REASONS,
   })
   error?: ProviderFailureReason;
 }

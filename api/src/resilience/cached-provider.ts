@@ -26,6 +26,7 @@ export class CachedProvider implements CompanyDataProvider {
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
   readonly timeoutMs?: number;
+  readonly concurrency?: number;
   private calls = 0;
 
   constructor(
@@ -36,6 +37,7 @@ export class CachedProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.concurrency = provider.concurrency;
     this.timeoutMs = provider.timeoutMs;
   }
 

@@ -72,6 +72,13 @@ export interface CompanyLookup {
   sources: Record<string, SourceState>;
 }
 
+/** The 502 of a lookup, which also tells a caller within the service why. */
+export class NoDataException extends BadGatewayException {
+  constructor(readonly sources: Record<string, SourceState>) {
+    super('Data sources could not answer');
+  }
+}
+
 @Injectable()
 export class CompaniesService {
   private readonly logger = new Logger(CompaniesService.name);
@@ -119,7 +126,7 @@ export class CompaniesService {
       ) {
         throw new NotFoundException(`Company ${code} not found`);
       }
-      throw new BadGatewayException('Data sources could not answer');
+      throw new NoDataException(sources);
     }
 
     const now = new Date();

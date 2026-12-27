@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import {
   CompaniesService,
   type CompanyLookup,
+  NoDataException,
 } from '../src/companies/companies.service.js';
 import { type Env, parseEnv } from '../src/config/env.js';
 import { setUpApp } from '../src/http/set-up-app.js';
@@ -226,6 +227,20 @@ describe('API contract (e2e)', () => {
       expect(problems).toEqual([]);
     });
 
+    it('lists for a bulk problem the same values as for a source', async () => {
+      await start();
+      const { schemas } = (await document()).components;
+
+      for (const field of ['errorClass', 'error', 'unavailable']) {
+        const of = (name: string) => schemas[name].properties![field];
+        expect(of('BulkProblemDto')).toMatchObject(
+          field === 'unavailable'
+            ? { items: of('SourceStateDto').items }
+            : { enum: of('SourceStateDto').enum },
+        );
+      }
+    });
+
     it('lists the codes each route answers with', async () => {
       await start();
       const doc = await document();
@@ -241,6 +256,10 @@ describe('API contract (e2e)', () => {
 
       expect(codes).toEqual({
         'GET /companies/{edrpou}': '200 400 401 404 429 500 502',
+        'POST /bulk': '202 400 401 409 413 415 429 500 503',
+        'GET /bulk': '200 401 429 500',
+        'GET /bulk/{id}': '200 401 404 429 500',
+        'DELETE /bulk/{id}': '204 401 404 429 500',
         'POST /auth/google': '200 400 401 403 413 415 429 500 503',
         'POST /auth/refresh': '200 400 401 403 413 415 429 500 503',
         'POST /auth/logout': '204 400 403 413 415 429 500 503',
@@ -314,6 +333,46 @@ describe('API contract (e2e)', () => {
       const { responses } = doc.paths['/companies/{edrpou}'].get;
       const { schema } = responses['200']!.content!['application/json'];
       expect(differences(doc, schema!, body)).toEqual([]);
+    });
+
+    it.each([
+      ['a company', () => Promise.resolve(FULL)],
+      ['a company with no optional field', () => Promise.resolve(BARE)],
+      [
+        'a failure',
+        () =>
+          Promise.reject(new NoDataException({ one: { status: 'unknown' } })),
+      ],
+    ])('describes a bulk search which found %s', async (_, answer) => {
+      await start();
+      const doc = await document();
+      lookup.mockImplementation(answer);
+      const differ = (path: string, status: number, body: unknown) => {
+        const method = status === 202 ? 'post' : 'get';
+        const { content } = doc.paths[path][method].responses[status]!;
+        return differences(doc, content!['application/json'].schema!, body);
+      };
+
+      const taken = await http()
+        .post('/bulk')
+        .set('Authorization', authorization())
+        .send({ codes: ['12345678'] })
+        .expect(202);
+      const { body } = await http()
+        .get(`/bulk/${(taken.body as { id: string }).id}`)
+        .set('Authorization', authorization())
+        .expect(200);
+
+      expect(body).toMatchObject({ done: 1 });
+      expect(differ('/bulk', 202, taken.body)).toEqual([]);
+      expect(differ('/bulk/{id}', 200, body)).toEqual([]);
+
+      const listed = await http()
+        .get('/bulk')
+        .set('Authorization', authorization())
+        .expect(200);
+      expect(listed.body).toHaveLength(1);
+      expect(differ('/bulk', 200, listed.body)).toEqual([]);
     });
 
     it.each([

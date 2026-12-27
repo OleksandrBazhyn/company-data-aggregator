@@ -19,5 +19,6 @@ import { PrismaCompanyStore } from './prisma-company-store.js';
   ],
   imports: [ProvidersModule, MetricsModule],
   controllers: [CompaniesController],
+  exports: [CompaniesService, CompanyRecorder],
 })
 export class CompaniesModule {}
