@@ -1,5 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/enums.js';
+import type { Assert, Matches } from '../http/matches.js';
+import type { Profile, SignedIn } from './sign-in.service.js';
 
 export class GoogleSignInDto {
   @ApiProperty({ description: 'ID token given by Google Identity Services' })
@@ -27,3 +29,8 @@ export class SignedInDto {
   @ApiProperty({ type: ProfileDto })
   user: ProfileDto;
 }
+
+export type ProfileMatches = Assert<Matches<ProfileDto, Profile>>;
+export type SignedInMatches = Assert<
+  Matches<SignedInDto, Omit<SignedIn, 'refresh'>>
+>;

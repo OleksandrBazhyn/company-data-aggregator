@@ -1,12 +1,9 @@
 import { Controller, Get, Logger } from '@nestjs/common';
-import {
-  HealthCheck,
-  HealthCheckService,
-  HealthIndicatorService,
-} from '@nestjs/terminus';
+import { HealthCheckService, HealthIndicatorService } from '@nestjs/terminus';
 import { Public } from '../auth/public.decorator.js';
 import { SkipRateLimit } from '../auth/skip-rate-limit.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { HealthRoute } from './health-report.dto.js';
 
 /** A sleeping database needs several seconds to wake up (D-19). */
 const DB_TIMEOUT_MS = 5000;
@@ -30,14 +27,14 @@ export class HealthController {
 
   /** Without dependencies: answers as long as the process does. */
   @Get('live')
-  @HealthCheck()
+  @HealthRoute()
   live() {
     return this.health.check([]);
   }
 
   // `/health` is the older name of `/health/ready`.
   @Get(['', 'ready'])
-  @HealthCheck()
+  @HealthRoute()
   ready() {
     return this.health.check([() => this.checkDatabase()]);
   }
