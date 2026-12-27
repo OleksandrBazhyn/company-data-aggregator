@@ -1,0 +1,13 @@
+# Only what the build reads gets into the context: no env file, dependency or plugin.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!nest-cli.json
+!prisma.config.ts
+!prisma
+!src
+src/generated
+**/*.spec.ts
+**/.env*

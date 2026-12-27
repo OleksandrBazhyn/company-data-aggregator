@@ -1,0 +1,73 @@
+# Production: docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
+# Not the directory name, which is the project of the development compose.
+name: company-data-aggregator-prod
+
+x-defaults: &defaults
+    restart: unless-stopped
+    logging:
+        driver: json-file
+        options:
+            max-size: 10m
+            max-file: "3"
+
+services:
+    api:
+        <<: *defaults
+        image: ${API_IMAGE:-company-data-aggregator-api}
+        build: ./api
+        env_file: ${PROD_ENV_FILE:-.env.prod}
+        environment:
+            NODE_ENV: production
+            PORT: 3000
+            # One proxy, web; the api is not published.
+            TRUST_PROXY: 1
+        depends_on:
+            db:
+                condition: service_healthy
+                # There is no db without the localdb profile.
+                required: false
+
+    web:
+        <<: *defaults
+        image: ${WEB_IMAGE:-company-data-aggregator-web}
+        build:
+            context: ./web
+            args:
+                VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+        environment:
+            REAL_IP_FROM: ${REAL_IP_FROM:-127.0.0.1}
+        ports:
+            # Only for this host: the outside reaches it through a tunnel (D-20).
+            - "127.0.0.1:${WEB_PORT:-8080}:8080"
+        depends_on:
+            - api
+
+    # To try the production build without an external database.
+    db:
+        <<: *defaults
+        profiles: [localdb]
+        image: postgres:18-alpine
+        environment:
+            POSTGRES_USER: ${POSTGRES_USER:-aggregator}
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+            POSTGRES_DB: ${POSTGRES_DB:-aggregator}
+        volumes:
+            - pgdata:/var/lib/postgresql
+        healthcheck:
+            # Over TCP: the server which initializes the data listens on the socket only.
+            test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+            interval: 5s
+            timeout: 3s
+            retries: 10
+            start_period: 30s
+            start_interval: 1s
+
+networks:
+    default:
+        ipam:
+            config:
+                # Fixed, so that the gateway (the .1 address) can go into REAL_IP_FROM.
+                - subnet: ${NETWORK_SUBNET:-172.30.250.0/24}
+
+volumes:
+    pgdata:
