@@ -237,6 +237,53 @@ To run it, copy the built files into a folder under `api/plugins/`, without a `p
 
 **A plugin is code with all the rights of the service**: it can read its environment, its database credentials and its network. Load only code you trust.
 
+## Run the production build
+
+`compose.prod.yaml` builds two images: `api`, which applies the migrations and then starts, and `web`, nginx with the built page, which passes `/api/...` to the api without the prefix. Only `web` is published, on `127.0.0.1:8080`; the database is external.
+
+```bash
+cp .env.prod.example .env.prod   # set DATABASE_URL, JWT_SECRET, METRICS_TOKEN
+docker compose --env-file .env.prod -f compose.prod.yaml up -d --build --wait
+curl http://127.0.0.1:8080/api/health/ready
+```
+
+To try it without an external database, set `POSTGRES_PASSWORD` in `.env.prod`, point `DATABASE_URL` at `db` as the comment there shows, and add `--profile localdb`.
+
+Access from outside goes through a tunnel to the published port; the tunnel is not part of the compose file. Set `REAL_IP_FROM` to the address it connects to `web` from. For a tunnel on the host that is the gateway of the compose network, `172.30.250.1` unless `NETWORK_SUBNET` says otherwise (on Linux with rootful Docker). Without it all clients behind the tunnel share one rate limit. With it, the tunnel must add the address of its client to `X-Forwarded-For`, and programs on the host are trusted to name any client.
+
+With [plugins](#plugins), the public image stays as it is and the other repository builds another one from it with an override file, `plugins.yaml`:
+
+```yaml
+services:
+  core: # the public api image, built but never started
+    image: company-data-aggregator-api
+    build: ./api # relative to compose.prod.yaml
+    scale: 0
+  api:
+    image: company-data-aggregator-api-plugins
+    build:
+      context: /path/to/the/other/repository
+      additional_contexts:
+        company-data-aggregator-api: service:core
+```
+
+Its Dockerfile:
+
+```dockerfile
+FROM company-data-aggregator-api
+COPY dist/ plugins/my-source/
+```
+
+Set `PLUGINS` and `PROVIDERS` in `.env.prod` and give both files to every command, to start and to update:
+
+```bash
+docker compose --env-file .env.prod -f compose.prod.yaml -f /path/to/the/other/repository/plugins.yaml up -d --build --wait
+```
+
+It rebuilds the public image first and the one with the plugins on it, so an update cannot leave the old core running. Without the second file the service does not start, as `PLUGINS` names a module which the public image lacks.
+
+`./scripts/smoke-prod.sh` builds the images, starts them from a clean state with a local database, checks them and removes what it created; CI runs it on every pull request.
+
 ## Development
 
 NestJS 12, Prisma 7, PostgreSQL 18, Node.js 22+. Run from `api/`:
@@ -259,4 +306,4 @@ npm run lint
 npm run build       # type check and production build
 ```
 
-CI runs the checks of both and a secret scan on every pull request.
+CI runs the checks of both, the smoke test of the images and a secret scan on every pull request.

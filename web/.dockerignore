@@ -1,0 +1,11 @@
+# Only what the build reads gets into the context: no env file or dependency.
+*
+!package.json
+!package-lock.json
+!tsconfig*.json
+!vite.config.ts
+!index.html
+!public
+!src
+!nginx
+**/.env*
