@@ -12,17 +12,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
-  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiBody,
-  ApiForbiddenResponse,
   ApiHeader,
   ApiNoContentResponse,
   ApiOkResponse,
-  ApiServiceUnavailableResponse,
-  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { ApiCommonErrors, ApiErrors } from '../http/error.dto.js';
 import type { AuthUser } from './access-token.js';
 import { CSRF_HEADER, CsrfHeaderGuard } from './csrf-header.guard.js';
 import { IdTokenPipe } from './id-token.pipe.js';
@@ -46,6 +43,12 @@ const CookieRoute = () =>
     }),
   );
 
+/** The parser reads a body on every route, also where none is expected. */
+const PARSER_ERRORS = {
+  413: 'The body is too large',
+  415: 'The charset or encoding of the body is not supported',
+};
+
 /** The refresh token goes into the cookie, where no script can read it. */
 function answer(response: Response, { refresh, ...body }: SignedIn) {
   response.cookie(REFRESH_COOKIE, refresh.token, {
@@ -57,6 +60,7 @@ function answer(response: Response, { refresh, ...body }: SignedIn) {
   return body;
 }
 
+@ApiCommonErrors()
 @Controller('auth')
 export class SignInController {
   constructor(private readonly signIn: SignInService) {}
@@ -67,11 +71,12 @@ export class SignInController {
   @CookieRoute()
   @ApiBody({ type: GoogleSignInDto })
   @ApiOkResponse({ type: SignedInDto, description: 'Also sets the cookie' })
-  @ApiBadRequestResponse({ description: 'No idToken in the body' })
-  @ApiUnauthorizedResponse({ description: 'The ID token cannot be trusted' })
-  @ApiForbiddenResponse({ description: 'Another domain or a disabled user' })
-  @ApiServiceUnavailableResponse({
-    description: 'Not configured, or Google or the database does not answer',
+  @ApiErrors({
+    400: 'The body is not JSON or has no idToken',
+    401: 'The ID token cannot be trusted',
+    403: `No ${CSRF_HEADER} header, another domain or account, or a disabled user`,
+    ...PARSER_ERRORS,
+    503: 'Not configured, or Google or the database does not answer',
   })
   async google(
     @Body(IdTokenPipe) idToken: string,
@@ -90,10 +95,12 @@ export class SignInController {
   @HttpCode(200)
   @CookieRoute()
   @ApiOkResponse({ type: SignedInDto, description: 'Also renews the cookie' })
-  @ApiUnauthorizedResponse({ description: 'No valid refresh token' })
-  @ApiForbiddenResponse({ description: 'A disabled user' })
-  @ApiServiceUnavailableResponse({
-    description: 'Not configured, or the database does not answer',
+  @ApiErrors({
+    400: 'The body is not JSON',
+    ...PARSER_ERRORS,
+    401: 'No valid refresh token',
+    403: `No ${CSRF_HEADER} header, or a disabled user`,
+    503: 'Not configured, or the database does not answer',
   })
   async refresh(
     @Req() request: Request,
@@ -121,8 +128,11 @@ export class SignInController {
   @ApiNoContentResponse({
     description: 'The session is ended, or there is none',
   })
-  @ApiServiceUnavailableResponse({
-    description: 'The database does not answer: the session is still open',
+  @ApiErrors({
+    400: 'The body is not JSON',
+    ...PARSER_ERRORS,
+    403: `No ${CSRF_HEADER} header`,
+    503: 'The database does not answer: the session is still open',
   })
   async logout(
     @Req() request: Request,
@@ -135,8 +145,11 @@ export class SignInController {
   @Get('me')
   @ApiBearerAuth()
   @ApiOkResponse({ type: ProfileDto })
-  @ApiUnauthorizedResponse({ description: 'No valid access token' })
-  @ApiForbiddenResponse({ description: 'The user is disabled or gone' })
+  @ApiErrors({
+    401: 'No valid access token',
+    403: 'The user is disabled or gone',
+    503: 'The database does not answer',
+  })
   me(@Req() request: { user?: AuthUser }): Promise<ProfileDto> {
     // Without a user only when `AUTH_DISABLED` lets everybody through.
     if (!request.user) throw new UnauthorizedException();

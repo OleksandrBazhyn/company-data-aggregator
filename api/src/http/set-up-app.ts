@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import type { Env } from '../config/env.js';
 import { setUpLogging } from '../logging/logging.module.js';
 import { setUpMetrics } from '../metrics/metrics.module.js';
+import { ErrorFilter } from './error.filter.js';
 
 /**
  * Everything the application needs around its modules; the tests call it too.
@@ -13,6 +14,7 @@ import { setUpMetrics } from '../metrics/metrics.module.js';
 export function setUpApp(app: NestExpressApplication): void {
   setUpLogging(app);
   setUpMetrics(app);
+  app.useGlobalFilters(new ErrorFilter());
   const config = app.get<ConfigService<Env, true>>(ConfigService);
   const production = config.get('NODE_ENV', { infer: true }) === 'production';
 
