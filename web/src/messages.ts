@@ -27,6 +27,40 @@ export function signInFailure(error: Error): string {
   return 'Не вдалося увійти. Перевірте з’єднання й спробуйте ще раз.';
 }
 
+export const INVALID_CODE = 'Код компанії — це 8 або 10 цифр.';
+
+export function searchFailure(error: Error): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400) return INVALID_CODE;
+    if (error.status === 404) return 'Компанію з таким кодом не знайдено.';
+    if (error.status === 502) {
+      return 'Жодне джерело не змогло відповісти. Це не означає, що компанії немає. Спробуйте пізніше.';
+    }
+    if (error.status === 429 || error.status === 503) {
+      return requestFailure(error);
+    }
+  }
+  if (error.name === 'TimeoutError') return TIMED_OUT;
+  return 'Не вдалося отримати дані. Перевірте з’єднання й спробуйте ще раз.';
+}
+
+const SOURCE_FAILURE: Record<string, string> = {
+  timeout: 'джерело не відповіло вчасно',
+  network: 'немає зв’язку з джерелом',
+  http: 'джерело повернуло помилку',
+  parse: 'відповідь джерела не вдалося прочитати',
+  auth: 'джерело не пустило сервіс',
+};
+
+/** Why a source gave nothing, or nothing new. */
+export function sourceReason(error?: string, errorClass?: string): string {
+  const reason = (error && SOURCE_FAILURE[error]) || 'джерело не відповіло';
+  const sentence = reason[0]!.toUpperCase() + reason.slice(1);
+  return errorClass === 'our_fault'
+    ? `${sentence}; потрібна увага адміністратора`
+    : sentence;
+}
+
 export function requestFailure(error: Error): string {
   if (error.name === 'TimeoutError') return TIMED_OUT;
   if (error instanceof ApiError) {

@@ -28,6 +28,8 @@ export async function request<T>(
 ): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
+    // The URL may hold a tax number, the answer personal data: not for the disk.
+    cache: 'no-store',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {

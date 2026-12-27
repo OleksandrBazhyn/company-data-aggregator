@@ -39,7 +39,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | With a Google client configured, an account of one organization domain signs in and gets an access token; the user is made at the first sign-in with the role `USER`; a disabled user is refused | [`sign-in.spec.ts`](api/src/auth/sign-in.spec.ts), [`google-verifier.spec.ts`](api/src/auth/google-verifier.spec.ts), [`google-sign-in.e2e-spec.ts`](api/test/google-sign-in.e2e-spec.ts), [sign in with Google](#sign-in-with-google) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, refresh tokens, permissions of the roles, the search view in the [web app](web/README.md), public demo. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, refresh tokens, permissions of the roles, public demo. The order of work is in the [plan](docs/plan.md).
 
 ## Run locally
 
@@ -296,7 +296,7 @@ npm run lint
 npm run build
 ```
 
-The web app (React, Vite) has the sign-in page ([how to run it](web/README.md)); the search is not built yet. It needs Node.js `^22.22.2`, `^24.15.0` or `>=26.0.0`. Run from `web/`:
+The web app (React, Vite) has sign-in and the company search, with a freshness mark for every source ([how to run it](web/README.md)). It needs Node.js `^22.22.2`, `^24.15.0` or `>=26.0.0`. Run from `web/`:
 
 ```bash
 npm ci

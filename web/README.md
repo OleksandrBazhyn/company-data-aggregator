@@ -1,6 +1,6 @@
 # Web
 
-React and Vite. For now: sign-in with Google and an empty signed-in page.
+React and Vite. Sign-in with Google and the company search: VAT status, licenses, modules and certificates, with the state, origin and time of every source, and a warning whenever the answer may be stale or incomplete. The searched code is kept in memory only: it never gets into the address of the page or the storage of the browser.
 
 ## Run
 
