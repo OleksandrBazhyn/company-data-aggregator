@@ -4,6 +4,7 @@ import {
   GoogleIdTokenVerifier,
   GoogleTokenVerifier,
 } from './google-verifier.js';
+import { Sessions } from './sessions.js';
 import { SignInController } from './sign-in.controller.js';
 import { SignInService } from './sign-in.service.js';
 
@@ -14,6 +15,7 @@ const GOOGLE_TIMEOUT_MS = 5000;
   controllers: [SignInController],
   providers: [
     SignInService,
+    Sessions,
     {
       provide: GoogleTokenVerifier,
       useFactory: () =>

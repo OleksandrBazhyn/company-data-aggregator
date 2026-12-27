@@ -5,6 +5,9 @@ export const SESSION_ENDED = 'Сесію завершено. Увійдіть з
 export const ACCESS_DENIED =
   'Цей акаунт не має доступу. Увійдіть з акаунтом своєї організації або зверніться до адміністратора.';
 
+export const SIGN_OUT_FAILED =
+  'Не вдалося вийти: сесія ще відкрита. Спробуйте ще раз.';
+
 function tooMany({ retryAfterSec }: ApiError): string {
   const when = retryAfterSec ? `через ${retryAfterSec} с` : 'трохи пізніше';
   return `Забагато спроб. Повторіть ${when}.`;
@@ -70,4 +73,8 @@ export function requestFailure(error: Error): string {
     }
   }
   return 'Не вдалося отримати дані. Перевірте з’єднання й оновіть сторінку.';
+}
+
+export function restoreFailure(error: Error): string {
+  return `Не вдалося відновити сесію. ${requestFailure(error)}`;
 }

@@ -68,8 +68,12 @@ describe('sign-in without the database', () => {
     await app.init();
   }
 
+  const post = (path: string) =>
+    request(app!.getHttpServer()).post(path).set('X-Requested-With', 'unit');
   const signIn = (body: object = { idToken: 'invented-id-token' }) =>
-    request(app!.getHttpServer()).post('/auth/google').send(body);
+    post('/auth/google').send(body);
+  const withToken = (path: string) =>
+    post(path).set('Cookie', `__Host-refresh=${'t'.repeat(43)}`);
   const me = (token?: string) => {
     const pending = request(app!.getHttpServer()).get('/auth/me');
     return token ? pending.set('Authorization', `Bearer ${token}`) : pending;
@@ -163,6 +167,41 @@ describe('sign-in without the database', () => {
     expect(JSON.stringify(response.body)).not.toContain(identity.email);
     expect(error).toHaveBeenCalled();
     expect(JSON.stringify(error.mock.calls)).not.toContain(identity.email);
+  });
+
+  it.each([
+    ['no cookie', undefined],
+    ['another cookie', 'refresh=abc'],
+    ['a value which is no token', '__Host-refresh=abc'],
+  ])('asks the database nothing about %s', async (_, cookie) => {
+    await start();
+    const set = (path: string) =>
+      cookie ? post(path).set('Cookie', cookie) : post(path);
+
+    await set('/auth/refresh').expect(401);
+    await set('/auth/logout').expect(204);
+  });
+
+  it.each(['/auth/refresh', '/auth/logout'])(
+    'keeps the cookie when the database is down at %s',
+    async (path) => {
+      const error = jest.spyOn(Logger.prototype, 'error');
+      const failing = () => Promise.reject(new Error(identity.email));
+      await start(CONFIGURED, { session: { findUnique: failing } });
+
+      const response = await withToken(path).expect(503);
+
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(JSON.stringify(error.mock.calls)).not.toContain(identity.email);
+    },
+  );
+
+  it('cannot refresh without the secret of the tokens', async () => {
+    await start({});
+
+    const response = await withToken('/auth/refresh').expect(503);
+
+    expect(response.headers['set-cookie']).toBeUndefined();
   });
 
   it('tells nothing about the user without a token', async () => {

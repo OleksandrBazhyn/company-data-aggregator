@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -47,11 +48,15 @@ const silent: Answer = (init) =>
 function fakeApi({
   google = signedIn,
   me = () => json(user),
-}: { google?: Answer; me?: Answer } = {}) {
+  refresh = () => json({}, 401),
+  logout = () => new Response(null, { status: 204 }),
+}: { google?: Answer; me?: Answer; refresh?: Answer; logout?: Answer } = {}) {
   const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(
     async (path, init) => {
       if (path === '/api/auth/google') return google(init);
       if (path === '/api/auth/me') return me(init);
+      if (path === '/api/auth/refresh') return refresh(init);
+      if (path === '/api/auth/logout') return logout(init);
       throw new Error(`Unexpected request: ${path}`);
     },
   );
@@ -132,7 +137,9 @@ test.each(['/', '/login', '/nowhere'])(
     await screen.findByText('кнопка Google');
     expect(loginHeading()).not.toBeNull();
     expect(window.location.pathname).toBe('/login');
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map(([called]) => called)).toEqual([
+      '/api/auth/refresh',
+    ]);
   },
 );
 
@@ -161,8 +168,9 @@ test('signs in with the Google credential and greets by name', async () => {
 
   expect(await screen.findByText('Олена Тестова')).toBeDefined();
   expect(window.location.pathname).toBe('/');
-  const [path, init] = fetch.mock.calls[0]!;
-  expect(path).toBe('/api/auth/google');
+  const [, init] = fetch.mock.calls.find(
+    ([called]) => called === '/api/auth/google',
+  )!;
   expect(init?.method).toBe('POST');
   expect(JSON.parse(init?.body as string)).toEqual({ idToken: 'id-token' });
   const me = fetch.mock.calls.find(([called]) => called === '/api/auth/me');
@@ -281,13 +289,13 @@ test('signs out and does not sign in again by itself', async () => {
   expect(google.id.prompt).toHaveBeenCalledOnce();
 });
 
-test('says that the Google client ID is not set', () => {
+test('says that the Google client ID is not set', async () => {
   fakeApi();
   vi.stubGlobal('google', undefined);
 
   open('/', '');
 
-  expect(screen.getByRole('alert').textContent).toContain(
+  expect((await screen.findByRole('alert')).textContent).toContain(
     'VITE_GOOGLE_CLIENT_ID',
   );
   expect(script()).toBeNull();
@@ -298,6 +306,7 @@ test('loads the Google script once and then shows the button', async () => {
   vi.stubGlobal('google', undefined);
 
   open();
+  await waitFor(() => expect(script()).not.toBeNull());
   expect(document.querySelectorAll('script')).toHaveLength(1);
   expect(script()?.async).toBe(true);
   google.install();
@@ -313,6 +322,7 @@ test('says that the Google script did not load', async () => {
   vi.stubGlobal('google', undefined);
 
   open();
+  await waitFor(() => expect(script()).not.toBeNull());
   await act(async () => {
     script()!.dispatchEvent(new Event('error'));
   });
@@ -493,6 +503,9 @@ test('gives up on a Google script which does not load', async () => {
   fakeApi();
   vi.stubGlobal('google', undefined);
   open();
+  // The session is asked about first.
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(script()).not.toBeNull();
 
   await act(() => vi.advanceTimersByTimeAsync(15_000));
 

@@ -1,17 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { type SubmitEvent, useRef, useState } from 'react';
 
-import { ApiError, type Session } from './api.js';
+import { ApiError } from './api.js';
 import { asCompany } from './company.js';
 import { CompanyView } from './company-view.js';
-import { ACCESS_DENIED, INVALID_CODE, searchFailure } from './messages.js';
+import { INVALID_CODE, searchFailure } from './messages.js';
 import { useSession } from './session.js';
 
 const BUTTON =
   'cursor-pointer rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:cursor-default disabled:opacity-50';
 
-export function CompanySearch({ session }: { session: Session }) {
-  const { api, end, recall, remember } = useSession();
+export function CompanySearch({ userId }: { userId: string }) {
+  const { api, recall, remember } = useSession();
   const [code, setCode] = useState(recall);
   const [input, setInput] = useState(code ?? '');
   const [invalid, setInvalid] = useState(false);
@@ -19,7 +19,7 @@ export function CompanySearch({ session }: { session: Session }) {
   const refresh = useRef(false);
 
   const lookup = useQuery({
-    queryKey: ['company', session.accessToken, code],
+    queryKey: ['company', userId, code],
     enabled: code !== undefined,
     // Asked only by the user, and nothing is kept of a company left behind.
     staleTime: Infinity,
@@ -37,9 +37,6 @@ export function CompanySearch({ session }: { session: Session }) {
       } catch (error) {
         // An answer, not a failure: it replaces the company shown before.
         if (error instanceof ApiError && error.status === 404) return null;
-        if (error instanceof ApiError && error.status === 403) {
-          end(session.accessToken, ACCESS_DENIED);
-        }
         throw error;
       }
     },
