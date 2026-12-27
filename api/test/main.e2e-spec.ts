@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -101,39 +102,46 @@ describe('main (e2e)', () => {
   async function serve(
     env: Record<string, string>,
     use: (url: string) => Promise<void>,
+    pickPort = freePort,
   ): Promise<string> {
     const database = await createTemporaryDatabase();
-    const port = await freePort();
-    const child = spawn(process.execPath, [join(dir, 'main.js')], {
-      cwd: dir,
-      env: {
-        DATABASE_URL: database.url,
-        PORT: String(port),
-        ...env,
-      },
-    });
-    // Now: a process which is already gone emits nothing more.
-    const closed = once(child, 'close');
-    let output = '';
-    child.stdout.on('data', (chunk) => (output += chunk));
-    child.stderr.on('data', (chunk) => (output += chunk));
-    const url = `http://127.0.0.1:${port}`;
     try {
-      for (let attempt = 0; ; attempt += 1) {
-        const up = await fetch(`${url}/health/live`).catch(() => undefined);
-        if (up?.ok) break;
-        if (attempt === 500 || child.exitCode !== null) {
-          throw new Error(`Did not start:\n${output}`);
+      for (let start = 1; ; start += 1) {
+        const port = await pickPort();
+        const child = spawn(process.execPath, [join(dir, 'main.js')], {
+          cwd: dir,
+          env: { DATABASE_URL: database.url, PORT: String(port), ...env },
+        });
+        // Now: a process which is already gone emits nothing more.
+        const closed = once(child, 'close');
+        let output = '';
+        child.stdout.on('data', (chunk) => (output += chunk));
+        child.stderr.on('data', (chunk) => (output += chunk));
+        try {
+          // Not the health check: whoever holds the port would answer it.
+          for (let attempt = 0; ; attempt += 1) {
+            if (output.includes(`Listening on port ${port}`)) break;
+            if (attempt === 500 || child.exitCode !== null) break;
+            await pause(20);
+          }
+          if (output.includes(`Listening on port ${port}`)) {
+            await use(`http://127.0.0.1:${port}`);
+          } else {
+            // All of its output is there only once it has closed.
+            child.kill();
+            await closed;
+            if (start < 3 && output.includes('EADDRINUSE')) continue;
+            throw new Error(`Did not start:\n${output}`);
+          }
+        } finally {
+          child.kill();
+          await closed;
         }
-        await pause(20);
+        return output;
       }
-      await use(url);
     } finally {
-      child.kill();
-      await closed;
       await database.drop();
     }
-    return output;
   }
 
   const status = async (url: string, token?: string) => {
@@ -142,6 +150,25 @@ describe('main (e2e)', () => {
       : {};
     return (await fetch(url, { headers })).status;
   };
+
+  it('does not take another server on the port for the service', async () => {
+    const other = createHttpServer((_, response) => response.end()).listen(0);
+    await once(other, 'listening');
+    const taken = (other.address() as AddressInfo).port;
+    let picks = 0;
+
+    try {
+      await serve(
+        {},
+        async (url) => {
+          expect(await status(`${url}/companies/12345678`)).toBe(401);
+        },
+        async () => (picks++ === 0 ? taken : freePort()),
+      );
+    } finally {
+      other.close();
+    }
+  }, 60_000);
 
   it('takes the token of the dev script and shows the docs in development', async () => {
     const secrets = {

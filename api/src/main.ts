@@ -19,7 +19,9 @@ async function bootstrap() {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
   app.enableShutdownHooks();
 
-  await app.listen(config.get('PORT', { infer: true }));
+  const port = config.get('PORT', { infer: true });
+  await app.listen(port);
+  new Logger('Bootstrap').log(`Listening on port ${port}`);
 }
 // Node would print the error as it is; this also covers a rejected `bootstrap`.
 process.on('uncaughtException', (error) => {
