@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router';
 
 import { ApiError } from './api.js';
 import { BulkResults } from './bulk-results.js';
+import { useSignInOptions } from './demo.js';
 import { asJobs, asProgress, MAX_BULK_CODES, parseCodes } from './bulk.js';
 import {
   BULK_ALREADY_RUNNING,
@@ -34,14 +35,18 @@ const NAMED = 20;
 const status = (error: unknown) =>
   error instanceof ApiError ? error.status : undefined;
 
-function inputProblem(codes: string[], invalid: string[]): string | undefined {
+function inputProblem(
+  codes: string[],
+  invalid: string[],
+  max: number,
+): string | undefined {
   if (invalid.length) {
     const more = invalid.length - NAMED;
     return `Це не коди компаній (код — це 8 або 10 цифр): ${invalid.slice(0, NAMED).join(', ')}${more > 0 ? ` та ще ${more}` : ''}.`;
   }
   if (codes.length === 0) return 'Введіть хоча б один код.';
-  if (codes.length > MAX_BULK_CODES) {
-    return `Кодів забагато: ${codes.length}, а за раз можна не більше ${MAX_BULK_CODES}.`;
+  if (codes.length > max) {
+    return `Кодів забагато: ${codes.length}, а за раз можна не більше ${max}.`;
   }
 }
 
@@ -49,6 +54,7 @@ export function BulkSearch() {
   const userId = useUserId();
   const { api, remember } = useSession();
   const navigate = useNavigate();
+  const max = useSignInOptions().data?.maxBulkCodes ?? MAX_BULK_CODES;
   const [input, setInput] = useState('');
   const [invalid, setInvalid] = useState<string>();
   // The job started here, or `null` once removed; else the newest one kept.
@@ -166,7 +172,7 @@ export function BulkSearch() {
     event.preventDefault();
     if (start.isPending) return;
     const { codes, invalid } = parseCodes(input);
-    const problem = inputProblem(codes, invalid);
+    const problem = inputProblem(codes, invalid, max);
     setInvalid(problem);
     if (!problem) start.mutate({ codes, fromForm: true });
   };
@@ -231,7 +237,7 @@ export function BulkSearch() {
               />
             </label>
             <p className="text-sm text-slate-500">
-              До {MAX_BULK_CODES} кодів: з нового рядка, через пробіл, кому чи
+              До {max} кодів: з нового рядка, через пробіл, кому чи
               крапку з комою.
             </p>
             <button type="submit" className={BUTTON} disabled={start.isPending}>

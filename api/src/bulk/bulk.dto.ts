@@ -8,7 +8,7 @@ import {
   SourceStateDto,
 } from '../companies/company-lookup.dto.js';
 import type { Assert, Matches } from '../http/matches.js';
-import { MAX_BULK_CODES } from './bulk-codes.pipe.js';
+import { DEMO_MAX_BULK_CODES, MAX_BULK_CODES } from './bulk-codes.pipe.js';
 import type {
   BulkJob,
   BulkProblem,
@@ -23,7 +23,7 @@ export class BulkRequestDto {
     type: [String],
     minItems: 1,
     maxItems: MAX_BULK_CODES,
-    description: 'Codes of 8 or 10 digits; duplicates are looked up once',
+    description: `Codes of 8 or 10 digits, at most ${DEMO_MAX_BULK_CODES} in a demo; duplicates are looked up once`,
   })
   codes: string[];
 }

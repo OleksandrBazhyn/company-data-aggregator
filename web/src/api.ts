@@ -77,6 +77,20 @@ export const signInWithGoogle = (idToken: string) =>
     body: JSON.stringify({ idToken }),
   });
 
+export const signInDemo = () => session('/auth/demo', COOKIE_REQUEST);
+
+export async function signInOptions() {
+  const { demo, maxBulkCodes } = await request<{
+    demo?: unknown;
+    maxBulkCodes?: unknown;
+  }>('/auth/methods');
+  return {
+    demo: demo === true,
+    maxBulkCodes:
+      typeof maxBulkCodes === 'number' ? maxBulkCodes : undefined,
+  };
+}
+
 // A reload must not cancel these before the answer has set or cleared the cookie.
 const OUTLIVES_PAGE = { ...COOKIE_REQUEST, keepalive: true };
 

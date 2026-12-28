@@ -27,6 +27,14 @@ export const MOCK_FAULTS = [
 
 export type MockFault = (typeof MOCK_FAULTS)[number];
 
+/** The sources of the core, all of them with made-up data. */
+export const MOCK_SOURCES = [
+  'mock',
+  'mock-requests',
+  'mock-fallback',
+  'mock-partner',
+] as const;
+
 const SLOW_DELAY_MS = 30_000;
 
 // What an adapter reports after checking the content of the answer (D-5).

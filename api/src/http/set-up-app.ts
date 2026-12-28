@@ -1,11 +1,27 @@
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import {
+  DocumentBuilder,
+  type OpenAPIObject,
+  SwaggerModule,
+} from '@nestjs/swagger';
+import type { Request } from 'express';
 import helmet from 'helmet';
 import type { Env } from '../config/env.js';
 import { setUpLogging } from '../logging/logging.module.js';
 import { setUpMetrics } from '../metrics/metrics.module.js';
 import { ErrorFilter } from './error.filter.js';
+
+// One segment of a path, so that the header cannot name another host.
+const PREFIX = /^\/[\w-]+$/;
+
+/** "Try it out" has to call through the proxy which serves the page. */
+function behindProxy<T>(request: T, _: unknown, document: OpenAPIObject) {
+  const prefix = (request as Request).headers['x-forwarded-prefix'];
+  return typeof prefix === 'string' && PREFIX.test(prefix)
+    ? { ...document, servers: [{ url: prefix }] }
+    : document;
+}
 
 /**
  * Everything the application needs around its modules; the tests call it too.
@@ -39,16 +55,20 @@ export function setUpApp(app: NestExpressApplication): void {
     });
   }
 
-  // Swagger answers ahead of the guards, so in production it is not there.
-  if (!production) {
+  // Swagger answers ahead of the guards, so in production only a demo, which
+  // has nothing but made-up data, shows it.
+  if (!production || config.get('AUTH_DEMO_LOGIN', { infer: true })) {
     const options = new DocumentBuilder()
       .setTitle('Company Data Aggregator')
       .setVersion('0.1.0')
       .addBearerAuth()
       .build();
 
-    SwaggerModule.setup('docs', app, () =>
-      SwaggerModule.createDocument(app, options),
+    SwaggerModule.setup(
+      'docs',
+      app,
+      () => SwaggerModule.createDocument(app, options),
+      { patchDocumentOnRequest: behindProxy },
     );
   }
 }
