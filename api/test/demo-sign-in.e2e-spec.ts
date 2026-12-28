@@ -114,12 +114,12 @@ describe('demo sign-in (e2e)', () => {
 
   it('does not exist unless it is on', async () => {
     await start({ AUTH_DEMO_LOGIN: false });
-    const before = await prisma.user.count();
+    const create = jest.spyOn(prisma.user, 'create');
 
     await http().post('/auth/demo').expect(404);
     await http().post('/auth/demo').set('X-Requested-With', 'e2e').expect(404);
 
-    expect(await prisma.user.count()).toBe(before);
+    expect(create).not.toHaveBeenCalled();
     await http()
       .get('/auth/methods')
       .expect(200, { demo: false, maxBulkCodes: 500 });
@@ -312,7 +312,7 @@ describe('demo sign-in (e2e)', () => {
     // Refused without the header: none of the cap is used up.
     await http().post('/auth/demo').expect(403);
     for (let i = 0; i < 100; i += 1) await signIn();
-    const before = await prisma.user.count();
+    const create = jest.spyOn(prisma.user, 'create');
 
     const refused = await http()
       .post('/auth/demo')
@@ -321,7 +321,7 @@ describe('demo sign-in (e2e)', () => {
       .expect(429);
 
     expect(Number(refused.headers['retry-after'])).toBeGreaterThan(3500);
-    expect(await prisma.user.count()).toBe(before);
+    expect(create).not.toHaveBeenCalled();
   });
 
   // Behind the hosting of the demo all visitors have nearly one address (D-53).
