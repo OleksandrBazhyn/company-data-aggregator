@@ -24,6 +24,7 @@ describe('parseEnv', () => {
       RECOVERY_QUIET_SEC: 300,
       DEGRADED_PARTIALS: 3,
       REQUEST_DEADLINE_MS: 10_000,
+      ENRICHMENT_MAX_AGE_DAYS: 30,
       ALERT_REMINDER_MIN: 60,
       PROBE_INTERVAL_MIN: 60,
     });
@@ -179,6 +180,25 @@ describe('parseEnv', () => {
       expect(() => parseEnv({ ...base, REQUEST_DEADLINE_MS: value })).toThrow(
         /REQUEST_DEADLINE_MS/,
       );
+    });
+  });
+
+  describe('ENRICHMENT_MAX_AGE_DAYS', () => {
+    it('is 30 by default', () => {
+      expect(parseEnv(base).ENRICHMENT_MAX_AGE_DAYS).toBe(30);
+    });
+
+    it('is read as a number', () => {
+      expect(
+        parseEnv({ ...base, ENRICHMENT_MAX_AGE_DAYS: '7' })
+          .ENRICHMENT_MAX_AGE_DAYS,
+      ).toBe(7);
+    });
+
+    it.each(['', 'abc', '0', '-1', '1.5', '366'])('rejects %p', (value) => {
+      expect(() =>
+        parseEnv({ ...base, ENRICHMENT_MAX_AGE_DAYS: value }),
+      ).toThrow(/ENRICHMENT_MAX_AGE_DAYS/);
     });
   });
 

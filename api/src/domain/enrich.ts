@@ -57,6 +57,24 @@ export function readableRequests(
   });
 }
 
+/** How old an answer of an auxiliary source may be to still be used (D-15). */
+export const DEFAULT_ENRICHMENT_MAX_AGE_DAYS = 30;
+
+/**
+ * Whether an answer given at `answeredAt` already holds all it can tell about
+ * each certificate: a request is filed before the key is issued. A certificate
+ * of that very day or without a readable date may be newer than the answer.
+ */
+export function issuedBefore(
+  certificates: readonly Certificate[],
+  answeredAt: string,
+): boolean {
+  const day = answeredAt.slice(0, 10);
+  return certificates.every(
+    ({ startDate }) => !!startDate && isIsoDay(startDate) && startDate < day,
+  );
+}
+
 /**
  * Fills in certificates from the requests of their holders.
  *

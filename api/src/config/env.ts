@@ -6,6 +6,7 @@ import {
   DEFAULT_RECOVERY_SUCCESSES,
 } from '../alerts/source-state.js';
 import { isCompanyCode } from '../domain/code.js';
+import { DEFAULT_ENRICHMENT_MAX_AGE_DAYS } from '../domain/enrich.js';
 import { MOCK_FAULTS } from '../providers/mock.provider.js';
 import { DEFAULT_PROBE_INTERVAL_MIN } from '../providers/probes.js';
 import {
@@ -155,6 +156,13 @@ const variables = z.object({
     .min(1)
     .max(600_000)
     .default(DEFAULT_REQUEST_DEADLINE_MS),
+  // How long the stored answer of an auxiliary source spares a call to it (D-15).
+  ENRICHMENT_MAX_AGE_DAYS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(365)
+    .default(DEFAULT_ENRICHMENT_MAX_AGE_DAYS),
   // Signs the access tokens; without it every protected request gets 401.
   JWT_SECRET: optional(z.string().min(32, 'must be at least 32 characters')),
   // Google sign-in: the OAuth client of the web app and the only domain whose

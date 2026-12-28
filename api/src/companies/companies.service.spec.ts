@@ -1075,3 +1075,381 @@ describe('CompaniesService.lookup with a fallback', () => {
     ]);
   });
 });
+
+describe('CompaniesService.lookup with a remembered auxiliary answer', () => {
+  const NOW = new Date('2026-06-20T12:00:00.000Z');
+  const ANSWERED = '2026-06-15T10:00:00.000Z';
+  const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+  const certificate = (
+    serial: string,
+    startDate: string | undefined = '2026-06-10',
+    status: 'ACTIVE' | 'REVOKED' = 'ACTIVE',
+  ) => ({
+    serial,
+    name: 'Holder',
+    type: 'T',
+    crypt: 'SIGN' as const,
+    status,
+    startDate,
+    endDate: FUTURE,
+  });
+  const requests = (phone: string) => ({
+    certificateRequests: [
+      { person: 'Holder', submittedAt: '2026-06-01', phone },
+    ],
+  });
+  const listed = (...certificates: ReturnType<typeof certificate>[]) =>
+    fake('a', found({ certificates }));
+
+  function auxiliary(
+    remembered: { data: ProviderResult; fetchedAt: string } | undefined = {
+      data: requests('remembered'),
+      fetchedAt: ANSWERED,
+    },
+    cached?: ProviderResponse,
+  ) {
+    const fetch = jest.fn<CompanyDataProvider['fetch']>().mockResolvedValue(
+      cached ?? {
+        status: 'found',
+        data: requests('asked'),
+        fetchedAt: NOW.toISOString(),
+      },
+    );
+    const peek = jest.fn(() =>
+      cached?.status === 'found' ? cached : undefined,
+    );
+    const stands = jest.fn(() => true);
+    const recall = jest.fn(() =>
+      Promise.resolve(remembered && { ...remembered, stands }),
+    );
+    const provider = {
+      ...fake('requests', unknown),
+      role: 'auxiliary' as const,
+      fetch,
+      peek,
+      recall,
+    };
+    return { provider, fetch, recall, stands };
+  }
+
+  const ask = (
+    providers: CompanyDataProvider[],
+    options?: Parameters<CompaniesService['lookup']>[1],
+    record: (entry: CompanyRecord) => void = () => {},
+  ) =>
+    new CompaniesService(
+      providers,
+      new MetricsService(),
+      { record } as CompanyRecorder,
+      MAX_AGE_MS,
+    ).lookup(CODE, options);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('is not asked when it has already answered about every certificate', async () => {
+    const { provider, fetch } = auxiliary();
+
+    const result = await ask([listed(certificate('1')), provider]);
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result.certificates).toMatchObject([
+      { serial: '1', phone: 'remembered' },
+    ]);
+    expect(result.sources.requests).toEqual({
+      status: 'found',
+      origin: 'cache',
+      fetchedAt: ANSWERED,
+    });
+  });
+
+  it('still gives the status the list says now', async () => {
+    const { provider, fetch } = auxiliary();
+
+    const result = await ask([
+      listed(certificate('1', '2026-06-10', 'REVOKED')),
+      provider,
+    ]);
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result.certificates).toMatchObject([
+      { serial: '1', status: 'revoked', phone: 'remembered' },
+    ]);
+  });
+
+  it.each([
+    ['issued after its answer', '2026-06-18'],
+    ['issued on the day of its answer', '2026-06-15'],
+    ['without an issue date', ''],
+    ['with a malformed issue date', '10.06.2026'],
+  ])('is asked for a new certificate %s', async (_, startDate) => {
+    const { provider, fetch } = auxiliary();
+
+    const result = await ask([
+      listed(certificate('1'), certificate('2', startDate)),
+      provider,
+    ]);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.certificates.map((c) => c.serial)).toEqual(['1', '2']);
+    expect(result.sources.requests).toMatchObject({ origin: 'live' });
+  });
+
+  it.each([
+    ['is older than allowed', requests('p'), '2026-05-01T00:00:00.000Z'],
+    ['holds no requests', { certificateRequests: [] }, ANSWERED],
+    ['holds nothing readable', {}, ANSWERED],
+  ])('is asked when what is remembered %s', async (_, data, at) => {
+    const { provider, fetch } = auxiliary({ data, fetchedAt: at });
+
+    await ask([listed(certificate('1')), provider]);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked when nothing is remembered', async () => {
+    const { provider, fetch, recall } = auxiliary();
+    recall.mockResolvedValue(undefined);
+
+    await ask([listed(certificate('1')), provider]);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked along with the list, not after it, when nothing is remembered', async () => {
+    const { provider, fetch, recall } = auxiliary();
+    recall.mockResolvedValue(undefined);
+    const silent: CompanyDataProvider = {
+      ...fake('a', failed),
+      fetch: () => new Promise<ProviderResponse>(() => undefined),
+    };
+
+    void ask([silent, provider]).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked for a refresh, with nothing read', async () => {
+    const { provider, fetch, recall } = auxiliary();
+
+    await ask([listed(certificate('1')), provider], { refresh: true });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(recall).not.toHaveBeenCalled();
+  });
+
+  it('is asked when its answer may no longer be given', async () => {
+    const { provider, fetch, stands } = auxiliary();
+    stands.mockReturnValue(false);
+
+    const result = await ask([listed(certificate('1')), provider]);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.certificates[0]).toMatchObject({ phone: 'asked' });
+  });
+
+  it('reads nothing while its answer is cached', async () => {
+    const { provider, recall } = auxiliary(undefined, {
+      status: 'found',
+      data: requests('cached'),
+      fetchedAt: ANSWERED,
+      cached: true,
+    });
+
+    const result = await ask([listed(certificate('1')), provider]);
+
+    expect(recall).not.toHaveBeenCalled();
+    expect(result.certificates[0]).toMatchObject({ phone: 'cached' });
+  });
+
+  it('is judged by the certificates of a fallback too', async () => {
+    const { provider, fetch } = auxiliary();
+    const spare: CompanyDataProvider = {
+      ...fake(
+        'spare',
+        found({ certificates: [certificate('2', '2026-06-18')] }),
+      ),
+      categories: ['certificates'],
+      role: 'fallback',
+      standsInFor: 'a',
+    };
+    const record = jest.fn<(entry: CompanyRecord) => void>();
+
+    const result = await ask([fake('a', failed), provider, spare], {}, record);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.sources.spare).toMatchObject({ origin: 'partial' });
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('records the live certificates with the remembered details', async () => {
+    const { provider } = auxiliary();
+    const record = jest.fn<(entry: CompanyRecord) => void>();
+
+    await ask([listed(certificate('1')), provider], {}, record);
+
+    expect(record.mock.calls[0]![0]).toMatchObject({
+      source: 'a',
+      data: { certificates: [{ serial: '1', phone: 'remembered' }] },
+    });
+  });
+
+  describe('when the call it needs fails', () => {
+    const newOne = () =>
+      listed(certificate('1'), certificate('2', '2026-06-18'));
+    const lost: ProviderResponse = {
+      status: 'failed',
+      errorClass: 'transient',
+      reason: 'timeout',
+    };
+
+    it('gives what is remembered, marked stale', async () => {
+      const { provider, fetch } = auxiliary();
+      fetch.mockResolvedValue(lost);
+      const record = jest.fn<(entry: CompanyRecord) => void>();
+
+      const result = await ask([newOne(), provider], {}, record);
+
+      expect(result.certificates.map((c) => c.phone)).toEqual([
+        'remembered',
+        'remembered',
+      ]);
+      expect(result.sources.requests).toEqual({
+        status: 'found',
+        origin: 'stale',
+        fetchedAt: ANSWERED,
+        errorClass: 'transient',
+        error: 'timeout',
+      });
+      // What only a stale answer tells is not stored as just said.
+      expect(record.mock.calls[0]![0].data.certificates![0]).not.toHaveProperty(
+        'phone',
+      );
+    });
+
+    it('refuses it to a caller who takes no stale data', async () => {
+      const { provider, fetch } = auxiliary();
+      fetch.mockResolvedValue(lost);
+
+      const result = await ask([newOne(), provider], { stale: false });
+
+      expect(result.certificates[0]).not.toHaveProperty('phone');
+      expect(result.sources.requests).toEqual({
+        status: 'failed',
+        errorClass: 'transient',
+        error: 'timeout',
+      });
+    });
+
+    it.each<[string, ProviderResponse]>([
+      [
+        'our request was rejected',
+        { status: 'failed', errorClass: 'our_fault', reason: 'auth' },
+      ],
+      ['nothing may stand in', { ...lost, noStandIn: true }],
+    ])('gives nothing when %s', async (_, response) => {
+      const { provider, fetch } = auxiliary();
+      fetch.mockResolvedValue(response);
+
+      const result = await ask([newOne(), provider]);
+
+      expect(result.certificates[0]).not.toHaveProperty('phone');
+      expect(result.sources.requests).toMatchObject({ status: 'failed' });
+    });
+
+    it('gives nothing once the source has taken the answer back', async () => {
+      const { provider, fetch, stands } = auxiliary();
+      fetch.mockResolvedValue(lost);
+      stands.mockReturnValue(false);
+
+      const result = await ask([newOne(), provider]);
+
+      expect(result.sources.requests).toMatchObject({ status: 'failed' });
+    });
+
+    it('gives nothing older than allowed', async () => {
+      const { provider, fetch } = auxiliary({
+        data: requests('old'),
+        fetchedAt: '2026-05-01T00:00:00.000Z',
+      });
+      fetch.mockResolvedValue(lost);
+
+      const result = await ask([newOne(), provider]);
+
+      expect(result.sources.requests).toMatchObject({ status: 'failed' });
+    });
+  });
+
+  describe('what it waits for', () => {
+    const controlled = (
+      name: string,
+      categories: CompanyDataProvider['categories'],
+    ) => {
+      let answer!: (response: ProviderResponse) => void;
+      const response = new Promise<ProviderResponse>((resolve) => {
+        answer = resolve;
+      });
+      const provider: CompanyDataProvider = {
+        ...fake(name, failed),
+        categories,
+        fetch: () => response,
+      };
+      return { provider, answer };
+    };
+    const withNew = found({
+      certificates: [certificate('2', '2026-06-18')],
+    });
+
+    it('does not wait for a source without certificates', async () => {
+      const { provider, fetch } = auxiliary();
+      const slow = controlled('licenses', ['licenses']);
+
+      const work = ask([
+        listed(certificate('2', '2026-06-18')),
+        slow.provider,
+        provider,
+      ]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+      slow.answer(found({ licenses: [] }));
+      await work;
+    });
+
+    it('waits for a slow source of certificates', async () => {
+      const { provider, fetch } = auxiliary();
+      const slow = controlled('slow', ['certificates']);
+
+      const work = ask([slow.provider, provider]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fetch).not.toHaveBeenCalled();
+      slow.answer(withNew);
+      await work;
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, ProviderResponse]>([
+      ['failed', failed],
+      ['unknown', unknown],
+      ['said not_found', notFound],
+      ['left them out', { ...found({}), unavailable: ['certificates'] }],
+    ])('is asked when the source of certificates %s', async (_, response) => {
+      const { provider, fetch } = auxiliary();
+      const other: CompanyDataProvider = {
+        ...fake('licenses', found({ licenses: [] })),
+        categories: ['licenses'],
+      };
+
+      await ask([fake('a', response), other, provider]);
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+});

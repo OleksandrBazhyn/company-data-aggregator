@@ -9,7 +9,9 @@ import { CompanyRecorder } from './company-recorder.js';
 import { dedupeLicenses, newCertificates } from '../domain/dedupe.js';
 import {
   type CertificateRequest,
+  DEFAULT_ENRICHMENT_MAX_AGE_DAYS,
   enrichCertificates,
+  issuedBefore,
   readableRequests,
 } from '../domain/enrich.js';
 import type { CompanyRecord } from './company-store.js';
@@ -34,8 +36,14 @@ import {
   type ProviderResponse,
   type ProviderRole,
 } from '../providers/provider.interface.js';
-import type { DeadlineFetchOptions } from '../resilience/deadline-provider.js';
-import { mayStandIn } from '../resilience/snapshot-provider.js';
+import type {
+  DeadlineFetchOptions,
+  Remembering,
+} from '../resilience/deadline-provider.js';
+import { mayStandIn, type Recalled } from '../resilience/snapshot-provider.js';
+
+/** DI token: how old the stored answer of an auxiliary source may be. */
+export const ENRICHMENT_MAX_AGE_MS = Symbol('ENRICHMENT_MAX_AGE_MS');
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
 
@@ -83,6 +91,12 @@ interface Answer {
   response: ProviderResponse;
 }
 
+/** The answer of a source and of its fallback, if that one was asked. */
+interface Chain {
+  own: Answer;
+  spare?: Answer;
+}
+
 /** The 502 of a lookup, which also tells a caller within the service why. */
 export class NoDataException extends BadGatewayException {
   constructor(readonly sources: Record<string, SourceState>) {
@@ -99,6 +113,8 @@ export class CompaniesService {
     private readonly providers: CompanyDataProvider[],
     private readonly metrics: MetricsService,
     private readonly recorder: CompanyRecorder,
+    @Inject(ENRICHMENT_MAX_AGE_MS)
+    private readonly maxAgeMs = DEFAULT_ENRICHMENT_MAX_AGE_DAYS * 86_400_000,
   ) {}
 
   async lookup(
@@ -179,38 +195,136 @@ export class CompaniesService {
 
   /**
    * Asks every source, and the fallback of each one which has failed with
-   * nothing older to show.
+   * nothing older to show. An auxiliary source may be spared the call.
    */
   private async askAll(
     code: string,
     options: LookupOptions & { stale: boolean; fallback: boolean },
   ): Promise<Answer[]> {
     const startedAt = performance.now();
-    const chains = await Promise.all(
-      this.providers
-        .filter(({ role }) => role !== 'fallback')
-        .map(async (provider) => {
-          const own = await this.answer(provider, code, options);
-          const spare = this.providers.find(
-            (p) => p.standsInFor === provider.name,
-          );
-          if (
-            !options.fallback ||
-            !spare ||
-            own.response.status !== 'failed' ||
-            !mayStandIn(own.response)
-          ) {
-            return { own };
-          }
-          const other = await this.answer(spare, code, options, startedAt);
-          const response = incomplete(other.response, provider, spare);
-          return { own, spare: { ...other, response } };
-        }),
+    const asked = this.providers.filter(({ role }) => role !== 'fallback');
+    const deciding = new Map(
+      asked
+        .filter(({ role }) => role !== 'auxiliary')
+        .map((p) => [p, this.askChain(p, code, options, startedAt)]),
+    );
+    const listed = listedBy(
+      [...deciding]
+        .filter(([provider]) => this.givesCertificates(provider))
+        .map(([, chain]) => chain),
+    );
+    const chains: Chain[] = await Promise.all(
+      asked.map(
+        (p) =>
+          deciding.get(p) ??
+          this.askAuxiliary(p, code, options, startedAt, listed),
+      ),
     );
     return [
       ...chains.map(({ own }) => own),
       ...chains.flatMap(({ spare }) => spare ?? []),
     ];
+  }
+
+  private async askChain(
+    provider: CompanyDataProvider,
+    code: string,
+    options: LookupOptions & { stale: boolean; fallback: boolean },
+    startedAt: number,
+  ): Promise<Chain> {
+    const own = await this.answer(provider, code, options);
+    const spare = this.spareOf(provider);
+    if (
+      !options.fallback ||
+      !spare ||
+      own.response.status !== 'failed' ||
+      !mayStandIn(own.response)
+    ) {
+      return { own };
+    }
+    const other = await this.answer(spare, code, options, startedAt);
+    const response = incomplete(other.response, provider, spare);
+    return { own, spare: { ...other, response } };
+  }
+
+  private spareOf({
+    name,
+  }: CompanyDataProvider): CompanyDataProvider | undefined {
+    return this.providers.find((p) => p.standsInFor === name);
+  }
+
+  private givesCertificates(provider: CompanyDataProvider): boolean {
+    return [provider, this.spareOf(provider)].some((p) =>
+      p?.categories.includes('certificates'),
+    );
+  }
+
+  /**
+   * Asks an auxiliary source, unless its stored answer already covers every
+   * certificate of the lists (D-15). Without such an answer it is asked at once,
+   * alongside them. Should the call fail, that answer stands in as stale.
+   */
+  private async askAuxiliary(
+    provider: CompanyDataProvider,
+    code: string,
+    options: LookupOptions & { stale: boolean },
+    startedAt: number,
+    listed: Promise<Certificate[] | undefined>,
+  ): Promise<Chain> {
+    const { name, role } = provider;
+    const known = options.refresh
+      ? undefined
+      : await this.remembered(provider, code);
+    if (known) {
+      const certificates = await listed;
+      // Whether it may still be given: the wait for the lists may have changed it.
+      if (
+        certificates &&
+        issuedBefore(certificates, known.fetchedAt) &&
+        known.stands()
+      ) {
+        this.metrics.cacheLookup(name, 'hit');
+        const { data, fetchedAt } = known;
+        const response: ProviderResponse = {
+          status: 'found',
+          data,
+          fetchedAt,
+          cached: true,
+        };
+        return { own: { name, role, response } };
+      }
+    }
+    const asked = await this.answer(
+      provider,
+      code,
+      { ...options, stale: true },
+      startedAt,
+    );
+    const response = standingIn(asked.response, known);
+    return {
+      own: {
+        ...asked,
+        response: options.stale ? response : refuseStale(response),
+      },
+    };
+  }
+
+  /** The stored answer of a source, if it may spare a call to it. */
+  private async remembered(
+    provider: CompanyDataProvider,
+    code: string,
+  ): Promise<Recalled | undefined> {
+    // A cached answer costs no call, and a read would wake the database (D-19).
+    if (!remembers(provider) || provider.peek(code)) return undefined;
+    const known = await provider.recall(code);
+    if (!known || Date.now() - Date.parse(known.fetchedAt) > this.maxAgeMs) {
+      return undefined;
+    }
+    // An empty answer may be a broken one, so it spares nothing.
+    const requests: unknown = known.data.certificateRequests;
+    return Array.isArray(requests) && readableRequests(requests).length
+      ? known
+      : undefined;
   }
 
   private async answer(
@@ -332,6 +446,47 @@ export class CompaniesService {
       clearTimeout(timer);
     }
   }
+}
+
+function remembers(provider: CompanyDataProvider): provider is Remembering {
+  return 'recall' in provider && 'peek' in provider;
+}
+
+/** The certificates of the chains; `undefined` if none of them gave a list. */
+async function listedBy(
+  chains: readonly Promise<Chain>[],
+): Promise<Certificate[] | undefined> {
+  const answers = (await Promise.all(chains)).flatMap(({ own, spare }) =>
+    spare ? [own, spare] : [own],
+  );
+  const found = answers.flatMap(({ response }) =>
+    response.status === 'found' ? [response] : [],
+  );
+  return found.some((r) => !r.unavailable?.includes('certificates'))
+    ? found.flatMap(({ data }) => data.certificates ?? [])
+    : undefined;
+}
+
+/** The failure of a call, unless what is remembered may be given instead (D-10). */
+function standingIn(
+  response: ProviderResponse,
+  known: Recalled | undefined,
+): ProviderResponse {
+  if (
+    response.status !== 'failed' ||
+    !mayStandIn(response) ||
+    !known?.stands()
+  ) {
+    return response;
+  }
+  const { errorClass, reason } = response;
+  const { data, fetchedAt } = known;
+  return {
+    status: 'found',
+    data,
+    fetchedAt,
+    stale: { errorClass, reason },
+  };
 }
 
 /** Marks what the answer of a fallback is without, of what its source gives. */
