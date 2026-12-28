@@ -2,6 +2,8 @@
 
 React and Vite. Sign-in with Google and the company search: VAT status, licenses, modules and certificates, with the state, origin and time of every source, and a warning whenever the answer may be stale or incomplete. The searched code is kept in memory only: it never gets into the address of the page or the storage of the browser.
 
+The bulk search (`/bulk`) takes up to 500 distinct codes, shows the progress of the job and a row for every code; stale and incomplete answers are failures there, and the failed codes can be searched again. The page asks for the state of the job every 2 s while the tab is visible, waits as `Retry-After` says after a `429`, and shows the newest job of the user after a reload. The API keeps a finished job for an hour and loses every job on a restart.
+
 ## Run
 
 1. Set up the API for Google sign-in (`GOOGLE_CLIENT_ID`, `GOOGLE_ALLOWED_DOMAIN`, `JWT_SECRET` in `api/.env`) and start it on port 3000, as the [root README](../README.md) says.

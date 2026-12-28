@@ -56,21 +56,24 @@ export interface Company {
   sources: Record<string, SourceState>;
 }
 
+/** The one check of a code, as `isCompanyCode` of the API. */
+export const isCompanyCode = (code: string) => /^(\d{8}|\d{10})$/.test(code);
+
 type Check = (value: unknown) => boolean;
 
-const text: Check = (value) => typeof value === 'string';
-const flag: Check = (value) => typeof value === 'boolean';
-const optional =
+export const text: Check = (value) => typeof value === 'string';
+export const flag: Check = (value) => typeof value === 'boolean';
+export const optional =
   (check: Check): Check =>
   (value) =>
     value === undefined || value === null || check(value);
-const list =
+export const list =
   (item: Check): Check =>
   (value) =>
     Array.isArray(value) && value.every(item);
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const object =
+export const object =
   (fields: Record<string, Check>): Check =>
   (value) =>
     isObject(value) &&

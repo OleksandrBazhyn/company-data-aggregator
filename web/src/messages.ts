@@ -78,3 +78,39 @@ export function requestFailure(error: Error): string {
 export function restoreFailure(error: Error): string {
   return `Не вдалося відновити сесію. ${requestFailure(error)}`;
 }
+
+export const BULK_GONE =
+  'Цього пошуку вже немає: його скасовано, сервіс перезапустився або минула година після завершення.';
+
+export const BULK_CANCEL_FAILED =
+  'Не вдалося скасувати чи прибрати пошук. Спробуйте ще раз.';
+
+export const BULK_ALREADY_RUNNING =
+  'У вас уже виконується масовий пошук — показано його. Дочекайтеся або скасуйте.';
+
+export const BULK_ANSWER_LOST =
+  'Відповідь на запуск не дійшла, показано знайдений пошук.';
+
+export function bulkStartFailure(error: Error): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400) return 'Сервер не прийняв список кодів.';
+    if (error.status === 409) {
+      return 'У вас уже виконується масовий пошук, але отримати його не вдалося. Оновіть сторінку.';
+    }
+    if (error.status === 429) return tooMany(error);
+    if (error.status === 503) {
+      return 'Зараз виконується забагато масових пошуків. Спробуйте трохи пізніше.';
+    }
+  }
+  return 'Не вдалося почати пошук. Перевірте з’єднання й спробуйте ще раз.';
+}
+
+export function bulkPollFailure(error: Error): string {
+  if (error instanceof ApiError && error.status === 429) {
+    const when = error.retryAfterSec
+      ? `через ${error.retryAfterSec} с`
+      : 'трохи пізніше';
+    return `Забагато запитів. Стан пошуку запитаємо знову ${when}.`;
+  }
+  return 'Не вдалося отримати стан пошуку. Пробуємо ще раз.';
+}

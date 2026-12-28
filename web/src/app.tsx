@@ -2,9 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
-import { HomePage } from './home-page.js';
+import { BulkSearch } from './bulk-search.js';
+import { CompanySearch } from './company-search.js';
 import { LoginPage } from './login-page.js';
 import { SessionProvider, useSession } from './session.js';
+import { Shell } from './shell.js';
 
 export function App({ googleClientId }: { googleClientId?: string }) {
   const [queries] = useState(
@@ -40,7 +42,10 @@ function Pages({ googleClientId }: { googleClientId?: string }) {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<HomePage />} />
+        <Route element={<Shell />}>
+          <Route path="/" element={<CompanySearch />} />
+          <Route path="/bulk" element={<BulkSearch />} />
+        </Route>
         <Route
           path="/login"
           element={<LoginPage googleClientId={googleClientId} />}

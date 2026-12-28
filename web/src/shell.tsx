@@ -1,22 +1,28 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Navigate } from 'react-router';
+import { Navigate, NavLink, Outlet, useOutletContext } from 'react-router';
 
 import { asUser, type User } from './api.js';
-import { CompanySearch } from './company-search.js';
 import { requestFailure, SIGN_OUT_FAILED } from './messages.js';
 import { useSession } from './session.js';
 
-export function HomePage() {
+const tab = ({ isActive }: { isActive: boolean }) =>
+  isActive ? 'font-semibold underline' : 'text-slate-600 hover:underline';
+
+/** The id by which the pages inside the shell key their data. */
+export const useUserId = () => useOutletContext<string>();
+
+/** The signed-in user's header around the pages which need a session. */
+export function Shell() {
   const { user } = useSession();
   // Keyed: nothing on the screen passes from one user to another.
   return user ? (
-    <Shell key={user.id} signedIn={user} />
+    <Frame key={user.id} signedIn={user} />
   ) : (
     <Navigate to="/login" replace />
   );
 }
 
-function Shell({ signedIn }: { signedIn: User }) {
+function Frame({ signedIn }: { signedIn: User }) {
   const { api, signOut } = useSession();
   // As stored now: the user may have been disabled or renamed since sign-in.
   const profile = useQuery({
@@ -29,7 +35,17 @@ function Shell({ signedIn }: { signedIn: User }) {
   return (
     <>
       <header className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3">
-        <h1 className="font-semibold">Company Data Aggregator</h1>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+          <h1 className="font-semibold">Company Data Aggregator</h1>
+          <nav aria-label="Розділи" className="flex gap-4">
+            <NavLink to="/" end className={tab}>
+              Пошук компанії
+            </NavLink>
+            <NavLink to="/bulk" className={tab}>
+              Масовий пошук
+            </NavLink>
+          </nav>
+        </div>
         <div className="flex items-center gap-3">
           <span>{user.name ?? user.email}</span>
           <button
@@ -53,7 +69,7 @@ function Shell({ signedIn }: { signedIn: User }) {
             {requestFailure(profile.error)}
           </p>
         )}
-        <CompanySearch userId={signedIn.id} />
+        <Outlet context={signedIn.id} />
       </main>
     </>
   );
