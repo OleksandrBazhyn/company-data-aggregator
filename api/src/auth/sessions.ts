@@ -40,13 +40,19 @@ export class Sessions {
     return this.create(this.prisma, userId, new Date());
   }
 
-  /** Trades a token for the next one; a used token ends every session. */
-  async rotate(token: string): Promise<Rotation> {
+  /**
+   * Trades a token for the next one; a used token ends every session, and so
+   * does a user who is disabled or whom `admits` refuses.
+   */
+  async rotate(
+    token: string,
+    admits: (user: User) => boolean,
+  ): Promise<Rotation> {
     const rotation = await this.withSession(
       token,
       async (tx, session): Promise<Rotation> => {
         const { userId, user } = session;
-        if (!user.isActive) {
+        if (!user.isActive || !admits(user)) {
           await this.endAll(tx, userId);
           return { outcome: 'disabled', userId };
         }
@@ -71,6 +77,10 @@ export class Sessions {
       },
     );
     return rotation ?? { outcome: 'unknown' };
+  }
+
+  async endAllOf(userId: string): Promise<void> {
+    await this.endAll(this.prisma, userId);
   }
 
   /** Ends the sign-in of the token; answers the user if it was reuse. */

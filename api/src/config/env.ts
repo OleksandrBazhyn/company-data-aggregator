@@ -8,7 +8,7 @@ import {
 import { isCompanyCode } from '../domain/code.js';
 import { DEFAULT_ENRICHMENT_MAX_AGE_DAYS } from '../domain/enrich.js';
 import { DEFAULT_REPORTING_MODULES } from '../domain/support.js';
-import { MOCK_FAULTS } from '../providers/mock.provider.js';
+import { MOCK_FAULTS, MOCK_SOURCES } from '../providers/mock.provider.js';
 import { DEFAULT_PROBE_INTERVAL_MIN } from '../providers/probes.js';
 import {
   DEFAULT_BREAKER_FAILURES,
@@ -117,7 +117,7 @@ const variables = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   // Comma-separated names of the enabled data providers.
-  PROVIDERS: list('mock,mock-requests,mock-fallback,mock-partner').pipe(
+  PROVIDERS: list(MOCK_SOURCES.join(',')).pipe(
     z.array(z.string()).min(1, 'must name at least one provider'),
   ),
   // Modules with more sources, loaded at startup: paths or package names.
@@ -196,6 +196,10 @@ const variables = z.object({
   ),
   // For a local demo on the mocks only.
   AUTH_DISABLED: optional(z.enum(['true', 'false'])).transform(
+    (value) => value === 'true',
+  ),
+  // Sign-in without an account, for a public demo on the mocks (D-8).
+  AUTH_DEMO_LOGIN: optional(z.enum(['true', 'false'])).transform(
     (value) => value === 'true',
   ),
   // Requests one client may make in a window; counted in memory, per instance.
@@ -278,6 +282,21 @@ const envSchema = variables
     {
       path: ['AUTH_DISABLED'],
       message: 'is not allowed in production or with PLUGINS',
+    },
+  )
+  // Anybody gets into a demo, so it must have nothing real to show.
+  .refine(
+    (env) =>
+      !env.AUTH_DEMO_LOGIN ||
+      (!env.AUTH_DISABLED &&
+        env.PLUGINS.length === 0 &&
+        env.PROVIDERS.every((name) =>
+          (MOCK_SOURCES as readonly string[]).includes(name),
+        )),
+    {
+      path: ['AUTH_DEMO_LOGIN'],
+      message:
+        'needs the built-in mocks only: no PLUGINS, no AUTH_DISABLED, no other PROVIDERS',
     },
   );
 

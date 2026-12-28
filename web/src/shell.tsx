@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Navigate, NavLink, Outlet, useOutletContext } from 'react-router';
 
 import { asUser, type User } from './api.js';
+import { DemoWarning, useSignInOptions } from './demo.js';
 import { requestFailure, SIGN_OUT_FAILED } from './messages.js';
 import { useSession } from './session.js';
 
@@ -30,6 +31,7 @@ function Frame({ signedIn }: { signedIn: User }) {
     queryFn: async () => asUser(await api<unknown>('/auth/me')),
   });
   const user = profile.data ?? signedIn;
+  const options = useSignInOptions();
   const leaving = useMutation({ mutationFn: signOut });
 
   return (
@@ -59,6 +61,11 @@ function Frame({ signedIn }: { signedIn: User }) {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6">
+        {options.data?.demo && (
+          <div className="mb-4">
+            <DemoWarning />
+          </div>
+        )}
         {leaving.error && (
           <p role="alert" className="mb-4 text-red-700">
             {SIGN_OUT_FAILED}

@@ -8,26 +8,33 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Env } from '../config/env.js';
-import { type AuthUser, verifyAccessToken } from './access-token.js';
+import {
+  accessTokenKey,
+  type AuthUser,
+  verifyAccessToken,
+} from './access-token.js';
 import { bearerToken } from './bearer.js';
 import { IS_PUBLIC } from './public.decorator.js';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   private readonly disabled: boolean;
-  private readonly secret: string | undefined;
+  private readonly key: string | undefined;
 
   constructor(
     private readonly reflector: Reflector,
     config: ConfigService<Env, true>,
   ) {
     this.disabled = config.get('AUTH_DISABLED', { infer: true });
-    this.secret = config.get('JWT_SECRET', { infer: true });
+    const secret = config.get('JWT_SECRET', { infer: true });
+    this.key =
+      secret &&
+      accessTokenKey(secret, config.get('AUTH_DEMO_LOGIN', { infer: true }));
 
     const logger = new Logger(AuthGuard.name);
     if (this.disabled) {
       logger.warn('AUTH_DISABLED: requests are not authenticated');
-    } else if (!this.secret) {
+    } else if (!this.key) {
       logger.warn('JWT_SECRET is not set: every protected request gets 401');
     }
   }
@@ -41,7 +48,7 @@ export class AuthGuard implements CanActivate {
 
     const token = bearerToken(context);
     const user =
-      this.secret && token ? verifyAccessToken(this.secret, token) : undefined;
+      this.key && token ? verifyAccessToken(this.key, token) : undefined;
     if (!user) throw new UnauthorizedException();
 
     context.switchToHttp().getRequest<{ user?: AuthUser }>().user = user;

@@ -27,6 +27,7 @@ import {
   MockPartnerProvider,
   MockProvider,
   MockRequestsProvider,
+  MOCK_SOURCES,
 } from './mock.provider.js';
 import { FallbackContent } from './fallback-content.js';
 import { checkProvider, loadPlugins } from './plugins.js';
@@ -41,34 +42,24 @@ type ProviderFactory = (
   config: ConfigService<Env, true>,
 ) => CompanyDataProvider;
 
-const AVAILABLE = new Map<string, ProviderFactory>([
-  [
-    'mock',
-    (config) =>
-      new MockProvider({ fault: config.get('MOCK_FAULT', { infer: true }) }),
-  ],
-  [
-    'mock-requests',
-    (config) =>
-      new MockRequestsProvider({
-        fault: config.get('MOCK_REQUESTS_FAULT', { infer: true }),
-      }),
-  ],
-  [
-    'mock-partner',
-    (config) =>
-      new MockPartnerProvider({
-        fault: config.get('MOCK_PARTNER_FAULT', { infer: true }),
-      }),
-  ],
-  [
-    'mock-fallback',
-    (config) =>
-      new MockFallbackProvider({
-        fault: config.get('MOCK_FALLBACK_FAULT', { infer: true }),
-      }),
-  ],
-]);
+const BUILT_IN: Record<(typeof MOCK_SOURCES)[number], ProviderFactory> = {
+  mock: (config) =>
+    new MockProvider({ fault: config.get('MOCK_FAULT', { infer: true }) }),
+  'mock-requests': (config) =>
+    new MockRequestsProvider({
+      fault: config.get('MOCK_REQUESTS_FAULT', { infer: true }),
+    }),
+  'mock-partner': (config) =>
+    new MockPartnerProvider({
+      fault: config.get('MOCK_PARTNER_FAULT', { infer: true }),
+    }),
+  'mock-fallback': (config) =>
+    new MockFallbackProvider({
+      fault: config.get('MOCK_FALLBACK_FAULT', { infer: true }),
+    }),
+};
+
+const AVAILABLE = new Map<string, ProviderFactory>(Object.entries(BUILT_IN));
 
 /** A fallback source keeps no snapshots: only its source may be `stale`. */
 const NO_SNAPSHOTS: SnapshotStore = {

@@ -102,6 +102,7 @@ beforeEach(() => {
     await act(async () => callback!({ credential: 'id-token' }));
   };
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/api/auth/methods') return json({ demo: false });
     calls.push({ path, init });
     if (path === '/api/auth/google') return issue();
     if (path === '/api/auth/refresh') return (api.refresh ?? issue)();

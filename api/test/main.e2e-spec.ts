@@ -216,6 +216,52 @@ describe('main (e2e)', () => {
     expect(output).toContain('JWT_SECRET is not set');
   }, 60_000);
 
+  it('serves the docs and the demo sign-in of a production demo', async () => {
+    await serve(
+      {
+        JWT_SECRET: 'invented-jwt-secret-of-the-main-test',
+        AUTH_DEMO_LOGIN: 'true',
+      },
+      async (url) => {
+        expect(await status(`${url}/docs`)).toBe(200);
+        const response = await fetch(`${url}/auth/demo`, {
+          method: 'POST',
+          headers: { 'x-requested-with': 'e2e' },
+        });
+        expect(response.status).toBe(200);
+        const token = execFileSync(
+          process.execPath,
+          [join(dir, 'auth/dev-token.js')],
+          {
+            cwd: dir,
+            env: {
+              JWT_SECRET: 'invented-jwt-secret-of-the-main-test',
+              AUTH_DEMO_LOGIN: 'true',
+            },
+            encoding: 'utf8',
+          },
+        ).trim();
+        expect(await status(`${url}/companies/12345678`, token)).toBe(200);
+      },
+    );
+  }, 60_000);
+
+  it('does not start a demo with a plugin', () => {
+    const run = spawnSync(process.execPath, [join(dir, 'main.js')], {
+      cwd: dir,
+      env: {
+        DATABASE_URL: 'postgresql://u:p@localhost:1/db',
+        AUTH_DEMO_LOGIN: 'true',
+        PLUGINS: './plugins/real.mjs',
+      },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('AUTH_DEMO_LOGIN');
+  }, 60_000);
+
   it('limits, protects and opens to the listed origin what it serves', async () => {
     const origin = 'https://web.example.test';
     const output = await serve(

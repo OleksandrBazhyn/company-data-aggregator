@@ -8,6 +8,17 @@ export class GoogleSignInDto {
   idToken: string;
 }
 
+export class AuthMethodsDto {
+  @ApiProperty({ description: 'Whether POST /auth/demo signs a visitor in' })
+  demo: boolean;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'The longest list POST /bulk takes here',
+  })
+  maxBulkCodes: number;
+}
+
 export class ProfileDto {
   @ApiProperty({ format: 'uuid' })
   id: string;

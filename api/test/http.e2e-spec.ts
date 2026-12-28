@@ -148,6 +148,37 @@ describe('HTTP protection (e2e)', () => {
     );
   });
 
+  it('serves the docs of a demo also in production', async () => {
+    await start({
+      NODE_ENV: 'production',
+      AUTH_DEMO_LOGIN: true,
+      RATE_LIMIT: 100,
+    });
+
+    const page = await http().get('/docs').expect(200);
+    expect(page.text).not.toMatch(/<script>(?!\s*<\/script>)/);
+    await http().get('/docs-json').expect(200);
+    const direct = await http().get('/docs/swagger-ui-init.js').expect(200);
+    expect(direct.text).not.toMatch(/"url": "\/api"/);
+  });
+
+  it('sends "Try it out" of the docs behind the web proxy through it', async () => {
+    await start({ NODE_ENV: 'production', AUTH_DEMO_LOGIN: true });
+    const init = (prefix: string) =>
+      http()
+        .get('/docs/swagger-ui-init.js')
+        .set('X-Forwarded-Prefix', prefix)
+        .expect(200);
+
+    expect((await init('/api')).text).toMatch(/"url": "\/api"/);
+    for (const other of ['//evil.example', 'https://evil.example', '']) {
+      expect((await init(other)).text).not.toContain('evil.example');
+    }
+    // One request must not change what the next one gets.
+    const later = await http().get('/docs/swagger-ui-init.js').expect(200);
+    expect(later.text).not.toMatch(/"url": "\/api"/);
+  });
+
   const preflight = (origin: string) =>
     http()
       .options('/companies/12345678')

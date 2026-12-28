@@ -6,12 +6,15 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { Prisma, type User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { signAccessToken } from './access-token.js';
+import { accessTokenKey, signAccessToken } from './access-token.js';
+import { DEMO_EMAIL_DOMAIN, DEMO_NAME, isDemoEmail } from './demo.js';
 import { type GoogleIdentity, GoogleTokenVerifier } from './google-verifier.js';
+import { SESSION_TTL_MS } from './refresh-cookie.js';
 import { type RefreshToken, Sessions } from './sessions.js';
 
 /** What a signed-in caller is told about itself. */
@@ -66,7 +69,10 @@ export class SignInService {
     }
 
     const identity = await this.identify(idToken, clientId);
-    if (identity.hostedDomain?.toLowerCase() !== domain) {
+    if (
+      identity.hostedDomain?.toLowerCase() !== domain ||
+      isDemoEmail(identity.email)
+    ) {
       throw new ForbiddenException('This account may not sign in');
     }
 
@@ -79,6 +85,40 @@ export class SignInService {
     return this.signedIn(secret, user, refresh);
   }
 
+  /**
+   * A new user for every visitor: a shared one would show each the bulk jobs of
+   * the others, and end their sessions on reuse of a token.
+   */
+  async signInToDemo(previous?: string): Promise<SignedIn> {
+    const secret = this.config.get('JWT_SECRET', { infer: true });
+    if (!secret) {
+      throw new ServiceUnavailableException('Sign-in is not configured');
+    }
+
+    const { user, refresh } = await this.withDatabase(async () => {
+      await this.dropOldDemoUsers();
+      if (previous) await this.endSession(previous);
+      const user = await this.prisma.user.create({
+        data: {
+          email: `${randomUUID()}${DEMO_EMAIL_DOMAIN}`,
+          name: DEMO_NAME,
+        },
+      });
+      return { user, refresh: await this.sessions.start(user.id) };
+    });
+    return this.signedIn(secret, user, refresh);
+  }
+
+  /** Those whose sessions have all expired by now; their rows go with them. */
+  private async dropOldDemoUsers(): Promise<void> {
+    await this.prisma.user.deleteMany({
+      where: {
+        email: { endsWith: DEMO_EMAIL_DOMAIN },
+        createdAt: { lt: new Date(Date.now() - SESSION_TTL_MS) },
+      },
+    });
+  }
+
   /** With the user as stored now, so a changed role takes effect. */
   async refresh(token: string | undefined): Promise<SignedIn> {
     const secret = this.config.get('JWT_SECRET', { infer: true });
@@ -87,7 +127,9 @@ export class SignInService {
     }
     if (!token) throw new UnauthorizedException();
 
-    const rotation = await this.withDatabase(() => this.sessions.rotate(token));
+    const rotation = await this.withDatabase(() =>
+      this.sessions.rotate(token, (user) => this.admits(user)),
+    );
     if (rotation.outcome === 'rotated') {
       return this.signedIn(secret, rotation.user, rotation.refresh);
     }
@@ -107,11 +149,21 @@ export class SignInService {
     if (reused) this.reportReuse(reused);
   }
 
+  /** A demo user is nobody once the demo is off. */
+  private admits({ email }: User): boolean {
+    return (
+      this.config.get('AUTH_DEMO_LOGIN', { infer: true }) || !isDemoEmail(email)
+    );
+  }
+
   /** As stored now, unlike the access token, which is up to 15 minutes old. */
   async currentUser(id: string): Promise<Profile> {
-    const user = await this.withDatabase(() =>
-      this.prisma.user.findUnique({ where: { id } }),
-    );
+    const user = await this.withDatabase(async () => {
+      const user = await this.prisma.user.findUnique({ where: { id } });
+      if (!user || this.admits(user)) return user;
+      await this.sessions.endAllOf(id);
+      return null;
+    });
     if (!user?.isActive) {
       throw new ForbiddenException('This account may not sign in');
     }
@@ -123,8 +175,9 @@ export class SignInService {
     user: User,
     refresh: RefreshToken,
   ): SignedIn {
+    const demo = this.config.get('AUTH_DEMO_LOGIN', { infer: true });
     return {
-      accessToken: signAccessToken(secret, user),
+      accessToken: signAccessToken(accessTokenKey(secret, demo), user),
       refresh,
       user: profile(user),
     };

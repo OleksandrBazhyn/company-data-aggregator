@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import * as z from 'zod';
 import { Role } from '../generated/prisma/enums.js';
@@ -20,6 +21,15 @@ const claims = z.object({
 });
 
 const jwt = new JwtService();
+
+/**
+ * What signs the access tokens. A demo, where anybody gets one, derives a key of
+ * its own: a deployment given the same `JWT_SECRET` must not take its tokens.
+ */
+export const accessTokenKey = (secret: string, demo: boolean) =>
+  demo
+    ? createHmac('sha256', secret).update('demo access token').digest('hex')
+    : secret;
 
 export function signAccessToken(secret: string, user: AuthUser): string {
   return jwt.sign(

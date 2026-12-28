@@ -266,6 +266,8 @@ describe('API contract (e2e)', () => {
         'POST /auth/refresh': '200 400 401 403 413 415 429 500 503',
         'POST /auth/logout': '204 400 403 413 415 429 500 503',
         'GET /auth/me': '200 401 403 429 500 503',
+        'POST /auth/demo': '200 400 403 404 413 415 429 500 503',
+        'GET /auth/methods': '200 429 500',
         'GET /health': '200 503',
         'GET /health/live': '200 503',
         'GET /health/ready': '200 503',
