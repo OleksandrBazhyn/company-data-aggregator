@@ -39,6 +39,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Every error has one body with the id of the request, and the API document describes the body of every status of every route | [`openapi.e2e-spec.ts`](api/test/openapi.e2e-spec.ts) |
 | With a Google client configured, an account of one organization domain signs in and gets an access token; the user is made at the first sign-in with the role `USER`; a disabled user is refused | [`sign-in.spec.ts`](api/src/auth/sign-in.spec.ts), [`google-verifier.spec.ts`](api/src/auth/google-verifier.spec.ts), [`google-sign-in.e2e-spec.ts`](api/test/google-sign-in.e2e-spec.ts), [sign in with Google](#sign-in-with-google) |
 | The sign-in also sets a refresh token in an `HttpOnly` cookie, valid for 7 days (30 from the sign-in at most) and replaced at every use; a used one coming back (beyond a 60 s allowance for a lost answer) ends every session of the user | [`refresh.e2e-spec.ts`](api/test/refresh.e2e-spec.ts), [sessions](#sessions) |
+| A list of up to 500 codes is looked up as a job with progress, at most two lookups at a time over all jobs; a company with old or incomplete data counts as failed, unless only an auxiliary source is at fault | [`bulk.service.spec.ts`](api/src/bulk/bulk.service.spec.ts), [`bulk.e2e-spec.ts`](api/test/bulk.e2e-spec.ts), [bulk search](#bulk-search) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
 **Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles, public demo. The order of work is in the [plan](docs/plan.md).
@@ -196,6 +197,28 @@ Sign-in also sets the cookie `__Host-refresh` (`HttpOnly`, `Secure`, `SameSite=S
 | `POST /auth/logout` | ends this session and clears the cookie | `204`, also without a session; `503` the session is still open |
 
 A token is good for one use: when a used one comes back, somebody has a copy, so every session of the user ends. The exception is for a lost answer: within 60 s of its use, and while nothing that followed it has been used, a token is answered again (a logout with it ends only that sign-in), and the successor it replaces counts as used. A sign-in ends the session of the cookie it replaces. All three routes refuse a request without `X-Requested-With` with `403`: `SameSite` lets a page of a sibling subdomain send the cookie, but not add that header without a preflight. `CORS_ORIGINS` does not allow credentials, so a web page on another origin cannot keep a session. The browser takes the cookie only over HTTPS, or from `localhost`.
+
+## Bulk search
+
+`POST /bulk` takes `{ "codes": ["12345678", "1234567890"] }` and answers `202 { "id", "total" }`. Codes are trimmed and looked up once each; a list may hold 1 to 500, and one wrong code rejects it all with `400`, which names the positions and not the values. The codes go in the body only, as a tax number must not end up in a URL or a log.
+
+`GET /bulk/{id}` answers `{ "id", "total", "done", "state", "results" }`, `state` being `running` or `finished`. There is one result for each code looked up so far, in the order of the request:
+
+| `outcome`   | Meaning                                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `ok`        | no source but an auxiliary one is at fault; `summary` holds the name, VAT payer, certificates by status with the nearest expiry, modules and dealers |
+| `not_found` | there is no such company                                                                                  |
+| `failed`    | a source which is not auxiliary gave `stale`, `partial`, `unknown` or `failed`; `problems` says which    |
+
+An auxiliary source only adds contacts to certificates, so its failure leaves the code `ok`; `problems` then names it, and the contacts may be incomplete.
+
+`GET /bulk` lists the kept jobs of the user (`id`, `state`, `total`, `done`), the newest first, so that a reloaded page can find its job.
+
+`DELETE /bulk/{id}` cancels a job and forgets it; lookups already under way still end. A job is visible only to the user who made it, others get `404`.
+
+A lookup of a job is the same as a single search, so the cache, limits, retries and circuit breaker apply: while a breaker is open, the codes not cached end as `failed` quickly, and can be sent again later. All jobs together run at most two lookups at a time, taking turns; one at a time if a source takes fewer than four calls at once. A source which takes only one is then shared with single searches, which wait behind a call of the job and fail if it lasts more than half their timeout. A job also waits while the queue of writes to the company tables is more than half full. A user has one running job (`409`), at most 20 jobs are kept (a new one takes the place of the user's own job which finished longest ago, else of anybody's), and a finished one is forgotten after an hour. **Jobs live in the memory of the instance: a restart loses them.**
+
+Polling counts against the rate limit of the client address, which users behind one address share; every 2 to 3 seconds leaves room.
 
 ## Plugins
 

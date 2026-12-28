@@ -41,7 +41,7 @@ export class LimitProvider implements CompanyDataProvider {
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
   readonly timeoutMs?: number;
-  private readonly limit: number;
+  readonly concurrency: number;
   private readonly maxWaitMs: number;
   private readonly logger = new Logger(LimitProvider.name);
   private running = 0;
@@ -55,8 +55,8 @@ export class LimitProvider implements CompanyDataProvider {
     this.role = provider.role;
     this.timeoutMs = provider.timeoutMs;
     this.maxWaitMs = (provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS) / 2;
-    this.limit = provider.concurrency ?? DEFAULT_PROVIDER_CONCURRENCY;
-    if (!Number.isInteger(this.limit) || this.limit < 1) {
+    this.concurrency = provider.concurrency ?? DEFAULT_PROVIDER_CONCURRENCY;
+    if (!Number.isInteger(this.concurrency) || this.concurrency < 1) {
       throw new Error(
         `The concurrency of "${this.name}" must be a positive integer`,
       );
@@ -83,7 +83,7 @@ export class LimitProvider implements CompanyDataProvider {
       return refused;
     }
     // A free slot is taken with no `await`: nothing can abort before the call.
-    if (this.running < this.limit) this.running += 1;
+    if (this.running < this.concurrency) this.running += 1;
     else {
       onSent?.(false);
       if (!(await this.waitForSlot(signal))) return queueRefusal();

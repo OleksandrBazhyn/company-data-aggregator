@@ -35,6 +35,8 @@ export class CompanyRecorder implements OnApplicationShutdown {
   private writing: Promise<void> | undefined;
   private inFlight = false;
   private full = false;
+  /** Callers of `room` to be let go. */
+  private readonly waiting: (() => void)[] = [];
 
   constructor(
     private readonly store: CompanyStore,
@@ -67,6 +69,15 @@ export class CompanyRecorder implements OnApplicationShutdown {
     this.writing ??= Promise.resolve().then(() => this.drain());
   }
 
+  /**
+   * Resolves once at most half of the queue is taken, for a caller which can
+   * wait, so that the records of the others are not dropped.
+   */
+  room(): Promise<void> {
+    if (this.pending.size <= this.limit / 2) return Promise.resolve();
+    return new Promise((resolve) => this.waiting.push(resolve));
+  }
+
   // Before the database disconnects: its module is global, so it comes last.
   async onApplicationShutdown(): Promise<void> {
     if (!this.writing) return;
@@ -77,11 +88,17 @@ export class CompanyRecorder implements OnApplicationShutdown {
         const lost = this.pending.size + Number(this.inFlight);
         this.logger.error(`Company writes not stored on shutdown: ${lost}`);
         this.pending.clear();
+        this.letGo();
         resolve();
       }, this.shutdownMs);
     });
     await Promise.race([this.writing, expired]);
     clearTimeout(timer);
+  }
+
+  private letGo(): void {
+    if (this.pending.size > this.limit / 2) return;
+    for (const resolve of this.waiting.splice(0)) resolve();
   }
 
   private remember(pair: string, fetchedAt: string): void {
@@ -96,6 +113,7 @@ export class CompanyRecorder implements OnApplicationShutdown {
   private async drain(): Promise<void> {
     for (const [key, record] of this.pending) {
       this.pending.delete(key);
+      this.letGo();
       this.inFlight = true;
       try {
         await this.store.save(record);

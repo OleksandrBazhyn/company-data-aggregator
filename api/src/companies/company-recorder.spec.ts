@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import { setImmediate as tick } from 'node:timers/promises';
 import { Logger } from '@nestjs/common';
-import { CompanyRecorder } from './company-recorder.js';
+import { COMPANY_SHUTDOWN_MS, CompanyRecorder } from './company-recorder.js';
 import type { CompanyRecord, CompanyStore } from './company-store.js';
 
 const record = (name: string): CompanyRecord => ({
@@ -198,5 +198,49 @@ describe('CompanyRecorder', () => {
     await stopping;
 
     expect(saved).toEqual(['a', 'b']);
+  });
+
+  it('has room at once while at most half of the queue is taken', async () => {
+    const { store } = slowStore();
+    const recorder = new CompanyRecorder(store, { limit: 4 });
+    let free = false;
+
+    recorder.record(record('a'));
+    recorder.record(record('b'));
+    void recorder.room().then(() => (free = true));
+    await Promise.resolve();
+
+    expect(free).toBe(true);
+  });
+
+  it('makes a caller wait until the queue is half empty', async () => {
+    const { store, finish } = slowStore();
+    const recorder = new CompanyRecorder(store, { limit: 4 });
+    let free = false;
+    for (const name of ['a', 'b', 'c', 'd']) recorder.record(record(name));
+    void recorder.room().then(() => (free = true));
+
+    // `a` is being written, three wait.
+    await tick();
+    expect(free).toBe(false);
+    await finish();
+
+    expect(free).toBe(true);
+  });
+
+  it('lets the callers go when a shutdown gives up the queue', async () => {
+    jest.useFakeTimers();
+    const { store } = slowStore();
+    const recorder = new CompanyRecorder(store, { limit: 2 });
+    recorder.record(record('a'));
+    recorder.record(record('b'));
+    let free = false;
+    void recorder.room().then(() => (free = true));
+
+    const closed = recorder.onApplicationShutdown();
+    await jest.advanceTimersByTimeAsync(COMPANY_SHUTDOWN_MS);
+    await closed;
+
+    expect(free).toBe(true);
   });
 });

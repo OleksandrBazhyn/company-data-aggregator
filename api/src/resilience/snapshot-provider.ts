@@ -64,6 +64,7 @@ export class SnapshotProvider implements CompanyDataProvider {
   readonly role: ProviderRole;
   /** The time of the source plus the time to read a snapshot after it. */
   readonly timeoutMs: number;
+  readonly concurrency?: number;
   private readonly logger = new Logger(SnapshotProvider.name);
   private readonly states = new Map<string, CodeState>();
   /**
@@ -88,6 +89,7 @@ export class SnapshotProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.concurrency = provider.concurrency;
     this.timeoutMs =
       (provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS) +
       SNAPSHOT_READ_TIMEOUT_MS +
