@@ -111,3 +111,29 @@ describe('FallbackContent', () => {
     await expect(layer(failure).fetch(PROBE)).resolves.toEqual(failure);
   });
 });
+
+describe('FallbackContent around a source of the support partner', () => {
+  const partner = (response: ProviderResponse) =>
+    layer(response, ['supportPartner']).fetch(CODE);
+
+  it.each<[string, ProviderResponse]>([
+    ['not_found', { status: 'not_found', fetchedAt }],
+    ['no partner', found({})],
+    ['a blank name', found({ supportPartner: '  ' })],
+    [
+      'a name which is no text',
+      found({ supportPartner: 7 as unknown as string }),
+    ],
+  ])('proves nothing with %s', async (_, response) => {
+    await expect(partner(response)).resolves.toEqual({
+      status: 'unknown',
+      fetchedAt,
+    });
+  });
+
+  it('passes a name on', async () => {
+    const response = found({ supportPartner: 'Demo-support' });
+
+    await expect(partner(response)).resolves.toEqual(response);
+  });
+});

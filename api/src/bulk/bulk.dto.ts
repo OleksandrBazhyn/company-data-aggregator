@@ -80,6 +80,9 @@ export class BulkSummaryDto {
 
   @ApiProperty({ type: [String], description: 'Of all licenses, each once' })
   dealers: string[];
+
+  @ApiProperty({ type: String, nullable: true, description: '`null`: unknown' })
+  supportPartner: string | null;
 }
 
 export class BulkProblemDto implements Pick<
@@ -136,8 +139,8 @@ export class BulkResultDto {
   @ApiPropertyOptional({
     type: [BulkProblemDto],
     description:
-      'When `failed`. When `ok`: auxiliary sources which failed, so the ' +
-      'contacts of certificates may be incomplete',
+      'When `failed`. When `ok`: auxiliary sources at fault, so the contacts ' +
+      'of certificates or the support partner may be missing or old',
   })
   problems?: BulkProblemDto[];
 }

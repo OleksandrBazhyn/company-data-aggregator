@@ -9,7 +9,9 @@ describe('parseEnv', () => {
       PORT: 3000,
       DATABASE_URL: base.DATABASE_URL,
       LOG_LEVEL: 'info',
-      PROVIDERS: ['mock', 'mock-requests', 'mock-fallback'],
+      PROVIDERS: ['mock', 'mock-requests', 'mock-fallback', 'mock-partner'],
+      REPORTING_MODULES: ['reports'],
+      MOCK_PARTNER_FAULT: 'none',
       PLUGINS: [],
       AUTH_DISABLED: false,
       RATE_LIMIT: 120,
@@ -28,6 +30,22 @@ describe('parseEnv', () => {
       ALERT_REMINDER_MIN: 60,
       PROBE_INTERVAL_MIN: 60,
     });
+  });
+
+  it.each([
+    [undefined, ['reports']],
+    ['', ['reports']],
+    ['a, b,', ['a', 'b']],
+  ])('reads REPORTING_MODULES "%s"', (value, expected) => {
+    const env = parseEnv({ ...base, REPORTING_MODULES: value });
+
+    expect(env.REPORTING_MODULES).toEqual(expected);
+  });
+
+  it('rejects REPORTING_MODULES without a name', () => {
+    expect(() => parseEnv({ ...base, REPORTING_MODULES: ' , ' })).toThrow(
+      /REPORTING_MODULES/,
+    );
   });
 
   it('coerces PORT from string to number', () => {

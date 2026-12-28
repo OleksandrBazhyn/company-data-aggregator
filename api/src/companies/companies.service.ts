@@ -14,6 +14,11 @@ import {
   issuedBefore,
   readableRequests,
 } from '../domain/enrich.js';
+import {
+  DEFAULT_REPORTING_MODULES,
+  REPORTING_MODULES,
+  reportingState,
+} from '../domain/support.js';
 import type { CompanyRecord } from './company-store.js';
 import { certificateStatus, expiryStatus, isIsoDay } from '../domain/status.js';
 import type {
@@ -31,15 +36,20 @@ import {
   type DataCategory,
   DEFAULT_PROVIDER_TIMEOUT_MS,
   type FetchOptions,
+  isSupportSource,
   type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
+  type ProviderResult,
   type ProviderRole,
 } from '../providers/provider.interface.js';
-import type {
-  DeadlineFetchOptions,
-  Remembering,
+import {
+  DEFAULT_REQUEST_DEADLINE_MS,
+  type DeadlineFetchOptions,
+  type Remembering,
+  reserveOf,
 } from '../resilience/deadline-provider.js';
+import { MemoryStore } from '../resilience/memory-store.js';
 import { mayStandIn, type Recalled } from '../resilience/snapshot-provider.js';
 
 /** DI token: how old the stored answer of an auxiliary source may be. */
@@ -75,6 +85,8 @@ export interface LookupOptions extends Pick<FetchOptions, 'refresh'> {
 export interface CompanyLookup {
   edrpou: string;
   name: string | null;
+  /** `null` when not known. */
+  supportPartner: string | null;
   vat: VatInfo | null;
   licenses: License[];
   /** Modules of all licenses, one per name, the latest expiry. */
@@ -97,6 +109,16 @@ interface Chain {
   spare?: Answer;
 }
 
+/** What held when a support source last answered about a company. */
+interface Seen {
+  /** See `reportingState`; absent while no answer has been had. */
+  reporting?: string;
+  /** Of that answer. */
+  fetchedAt?: string;
+  /** A state other than `reporting` seen since, and when it was first seen. */
+  changed?: { reporting: string; at: string };
+}
+
 /** The 502 of a lookup, which also tells a caller within the service why. */
 export class NoDataException extends BadGatewayException {
   constructor(readonly sources: Record<string, SourceState>) {
@@ -108,6 +130,12 @@ export class NoDataException extends BadGatewayException {
 export class CompaniesService {
   private readonly logger = new Logger(CompaniesService.name);
 
+  /**
+   * By source and company, for as long as an answer may spare a call. In memory
+   * only, so after a restart every company is asked about once.
+   */
+  private readonly seen = new MemoryStore<Seen>();
+
   constructor(
     @Inject(COMPANY_PROVIDERS)
     private readonly providers: CompanyDataProvider[],
@@ -115,6 +143,8 @@ export class CompaniesService {
     private readonly recorder: CompanyRecorder,
     @Inject(ENRICHMENT_MAX_AGE_MS)
     private readonly maxAgeMs = DEFAULT_ENRICHMENT_MAX_AGE_DAYS * 86_400_000,
+    @Inject(REPORTING_MODULES)
+    private readonly reportingModules = DEFAULT_REPORTING_MODULES,
   ) {}
 
   async lookup(
@@ -123,11 +153,14 @@ export class CompaniesService {
   ): Promise<CompanyLookup> {
     const answers = await this.askAll(code, { refresh, stale, fallback });
 
+    const supports = new Set(
+      this.providers.filter(isSupportSource).map(({ name }) => name),
+    );
     const sources = Object.fromEntries(
-      answers.map(({ name, role, response }) => [
-        name,
-        toSourceState(response, role),
-      ]),
+      answers.map(({ name, role, response }) => {
+        const state = toSourceState(response, role);
+        return [name, supports.has(name) ? onlyPartner(state) : state];
+      }),
     );
     // An auxiliary source only adds details, so it says nothing about the company.
     const deciding = answers.filter(({ role }) => role !== 'auxiliary');
@@ -173,6 +206,7 @@ export class CompaniesService {
     return {
       edrpou: code,
       name,
+      supportPartner: this.partnerOf(answers),
       vat: found.find((data) => data.vat)?.vat ?? null,
       licenses,
       modules: summarizeModules(
@@ -194,6 +228,22 @@ export class CompaniesService {
   }
 
   /**
+   * Only from a source which declares it: besides requests, the one thing taken
+   * from an auxiliary source.
+   */
+  private partnerOf(answers: readonly Answer[]): string | null {
+    const declaring = new Set(
+      this.providers
+        .filter((p) => p.categories.includes('supportPartner'))
+        .map(({ name }) => name),
+    );
+    const given = liveFirst(answers).find(
+      ({ name, data }) => declaring.has(name) && namesPartner(data),
+    );
+    return given?.data.supportPartner ?? null;
+  }
+
+  /**
    * Asks every source, and the fallback of each one which has failed with
    * nothing older to show. An auxiliary source may be spared the call.
    */
@@ -203,21 +253,36 @@ export class CompaniesService {
   ): Promise<Answer[]> {
     const startedAt = performance.now();
     const asked = this.providers.filter(({ role }) => role !== 'fallback');
-    const deciding = new Map(
+    const own = new Map(
       asked
         .filter(({ role }) => role !== 'auxiliary')
-        .map((p) => [p, this.askChain(p, code, options, startedAt)]),
+        .map((p) => [p, this.answer(p, code, options)]),
+    );
+    const deciding = new Map(
+      [...own].map(([provider, answer]) => [
+        provider,
+        this.askChain(provider, answer, code, options, startedAt),
+      ]),
     );
     const listed = listedBy(
       [...deciding]
         .filter(([provider]) => this.givesCertificates(provider))
         .map(([, chain]) => chain),
     );
+    // Not the chains: a fallback gives no licenses and must not be waited for.
+    const reporting = this.reportingOf(
+      [...own]
+        .filter(([provider]) => provider.categories.includes('licenses'))
+        .map(([, answer]) => answer),
+      // Nobody may be waiting for it: data which breaks it breaks the lookup too.
+    ).catch(() => undefined);
     const chains: Chain[] = await Promise.all(
       asked.map(
         (p) =>
           deciding.get(p) ??
-          this.askAuxiliary(p, code, options, startedAt, listed),
+          (isSupportSource(p)
+            ? this.askSupport(p, code, options, startedAt, reporting)
+            : this.askAuxiliary(p, code, options, startedAt, listed)),
       ),
     );
     return [
@@ -228,11 +293,12 @@ export class CompaniesService {
 
   private async askChain(
     provider: CompanyDataProvider,
+    answer: Promise<Answer>,
     code: string,
     options: LookupOptions & { stale: boolean; fallback: boolean },
     startedAt: number,
   ): Promise<Chain> {
-    const own = await this.answer(provider, code, options);
+    const own = await answer;
     const spare = this.spareOf(provider);
     if (
       !options.fallback ||
@@ -271,10 +337,9 @@ export class CompaniesService {
     startedAt: number,
     listed: Promise<Certificate[] | undefined>,
   ): Promise<Chain> {
-    const { name, role } = provider;
     const known = options.refresh
       ? undefined
-      : await this.remembered(provider, code);
+      : await this.remembered(provider, code, hasRequests);
     if (known) {
       const certificates = await listed;
       // Whether it may still be given: the wait for the lists may have changed it.
@@ -283,15 +348,7 @@ export class CompaniesService {
         issuedBefore(certificates, known.fetchedAt) &&
         known.stands()
       ) {
-        this.metrics.cacheLookup(name, 'hit');
-        const { data, fetchedAt } = known;
-        const response: ProviderResponse = {
-          status: 'found',
-          data,
-          fetchedAt,
-          cached: true,
-        };
-        return { own: { name, role, response } };
+        return this.spared(provider, known);
       }
     }
     const asked = await this.answer(
@@ -309,22 +366,167 @@ export class CompaniesService {
     };
   }
 
+  /**
+   * Asks a support source, unless the reporting modules are as they were when it
+   * last answered (D-15). Not knowing them is not their being the same. With no
+   * earlier answer it is asked at once; otherwise the licenses are waited for
+   * only while there is still time for the call. After a change, an answer given
+   * since it was first seen will do. Should the call fail, the stored answer
+   * stands in as stale.
+   */
+  private async askSupport(
+    provider: CompanyDataProvider,
+    code: string,
+    options: LookupOptions & { stale: boolean },
+    startedAt: number,
+    reporting: Promise<string | undefined>,
+  ): Promise<Chain> {
+    const key = `${provider.name}:${code}`;
+    const seen = options.refresh ? undefined : this.seen.get(key);
+    let { refresh } = options;
+    if (seen) {
+      const now = await atMost(timeToSpare(provider, startedAt), reporting);
+      if (now !== undefined && now === seen.reporting) {
+        const known = await this.remembered(provider, code, namesPartner);
+        // The store may hold an older answer, if the write of the last failed.
+        if (known && known.fetchedAt >= seen.fetchedAt! && known.stands()) {
+          return this.spared(provider, known);
+        }
+      } else if (now !== undefined) {
+        const again = seen.changed?.reporting === now;
+        const at = again ? seen.changed!.at : new Date().toISOString();
+        // Such as of a call which outlived the deadline of its request.
+        const since = again
+          ? await this.answeredSince(provider, code, at)
+          : undefined;
+        if (since) {
+          const { fetchedAt } = since;
+          this.seen.set(key, { reporting: now, fetchedAt }, this.maxAgeMs);
+          return this.spared(provider, since);
+        }
+        const changed = { reporting: now, at };
+        this.seen.set(key, { ...seen, changed }, this.maxAgeMs);
+        // A cached answer may be from before the change.
+        refresh = true;
+      }
+    }
+    const askedAt = new Date().toISOString();
+    const asked = await this.answer(
+      provider,
+      code,
+      { refresh, stale: true },
+      startedAt,
+    );
+    let { response } = asked;
+    if (response.status === 'failed' && mayStandIn(response)) {
+      // Read only now, so that a lookup which gets an answer reads nothing.
+      response = standingIn(
+        response,
+        await this.stored(provider, code, namesPartner),
+      );
+    }
+    const live =
+      asked.response.status === 'found' &&
+      !asked.response.cached &&
+      !asked.response.stale
+        ? asked.response
+        : undefined;
+    // Read again: another lookup of the company may have written it meanwhile.
+    if (live || !this.seen.get(key)) {
+      const now = await reporting;
+      if (now !== undefined) {
+        this.seen.set(
+          key,
+          live
+            ? { reporting: now, fetchedAt: live.fetchedAt }
+            : // So that an answer which comes late, to the cache, is accepted.
+              { changed: { reporting: now, at: askedAt } },
+          this.maxAgeMs,
+        );
+      }
+    }
+    return {
+      own: {
+        ...asked,
+        response: options.stale ? response : refuseStale(response),
+      },
+    };
+  }
+
+  /** A cached or stored answer of a source, given no earlier than `at`. */
+  private async answeredSince(
+    provider: CompanyDataProvider,
+    code: string,
+    at: string,
+  ): Promise<{ data: ProviderResult; fetchedAt: string } | undefined> {
+    const cached = remembers(provider) ? provider.peek(code) : undefined;
+    if (
+      cached?.status === 'found' &&
+      !cached.stale &&
+      cached.fetchedAt >= at &&
+      namesPartner(cached.data)
+    ) {
+      return cached;
+    }
+    const known = await this.stored(provider, code, namesPartner);
+    return known && known.fetchedAt >= at && known.stands() ? known : undefined;
+  }
+
+  /** The reporting modules as the licenses sources give them now, if all do. */
+  private async reportingOf(
+    answers: readonly Promise<Answer>[],
+  ): Promise<string | undefined> {
+    const licenses = (await Promise.all(answers)).map(({ response }) => {
+      if (response.status === 'not_found') return [];
+      return response.status === 'found' &&
+        !response.stale &&
+        !response.unavailable?.includes('licenses')
+        ? response.data.licenses
+        : undefined;
+    });
+    return licenses.length && licenses.every((list) => list !== undefined)
+      ? reportingState(licenses.flat(), this.reportingModules)
+      : undefined;
+  }
+
+  /** The stored answer given in place of a call. */
+  private spared(
+    { name, role }: CompanyDataProvider,
+    { data, fetchedAt }: { data: ProviderResult; fetchedAt: string },
+  ): Chain {
+    this.metrics.cacheLookup(name, 'hit');
+    return {
+      own: {
+        name,
+        role,
+        response: { status: 'found', data, fetchedAt, cached: true },
+      },
+    };
+  }
+
   /** The stored answer of a source, if it may spare a call to it. */
   private async remembered(
     provider: CompanyDataProvider,
     code: string,
+    tells: (data: ProviderResult) => boolean,
   ): Promise<Recalled | undefined> {
     // A cached answer costs no call, and a read would wake the database (D-19).
     if (!remembers(provider) || provider.peek(code)) return undefined;
+    return this.stored(provider, code, tells);
+  }
+
+  /** The stored answer of a source, if it is not too old and tells anything. */
+  private async stored(
+    provider: CompanyDataProvider,
+    code: string,
+    tells: (data: ProviderResult) => boolean,
+  ): Promise<Recalled | undefined> {
+    if (!remembers(provider)) return undefined;
     const known = await provider.recall(code);
     if (!known || Date.now() - Date.parse(known.fetchedAt) > this.maxAgeMs) {
       return undefined;
     }
-    // An empty answer may be a broken one, so it spares nothing.
-    const requests: unknown = known.data.certificateRequests;
-    return Array.isArray(requests) && readableRequests(requests).length
-      ? known
-      : undefined;
+    return tells(known.data) ? known : undefined;
   }
 
   private async answer(
@@ -450,6 +652,49 @@ export class CompaniesService {
 
 function remembers(provider: CompanyDataProvider): provider is Remembering {
   return 'recall' in provider && 'peek' in provider;
+}
+
+/** An empty answer may be a broken one, so it spares nothing. */
+function hasRequests(data: ProviderResult): boolean {
+  const requests: unknown = data.certificateRequests;
+  return Array.isArray(requests) && readableRequests(requests).length > 0;
+}
+
+function namesPartner(data: ProviderResult): boolean {
+  const partner: unknown = data.supportPartner;
+  return typeof partner === 'string' && partner.trim() !== '';
+}
+
+/** How long a call may be put off with the reserve of its deadline still left. */
+function timeToSpare(provider: CompanyDataProvider, startedAt: number): number {
+  const deadlineMs =
+    (remembers(provider) ? provider.deadlineMs : undefined) ??
+    DEFAULT_REQUEST_DEADLINE_MS;
+  const elapsed = performance.now() - startedAt;
+  return Math.max(0, deadlineMs - reserveOf(deadlineMs) - elapsed);
+}
+
+/** The result of `work`, or `undefined` if it takes longer than `ms`. */
+async function atMost<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Says of a support source that only the partner is in doubt, unless it has just
+ * given it, so that its trouble casts no doubt on the rest of the answer.
+ */
+function onlyPartner(state: SourceState): SourceState {
+  return state.status === 'found' && state.origin !== 'stale'
+    ? state
+    : { ...state, unavailable: ['supportPartner'] };
 }
 
 /** The certificates of the chains; `undefined` if none of them gave a list. */

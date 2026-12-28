@@ -26,6 +26,7 @@ const HEAD = [
   'Найближчий строк',
   'Модулі',
   'Партнери',
+  'Супровід',
 ];
 
 function explain({
@@ -36,11 +37,12 @@ function explain({
   unavailable,
 }: BulkProblem): string {
   const what = PROBLEM[problem] ?? problem;
-  const why = unavailable?.length
-    ? `не отримано: ${unavailable.map((c) => CATEGORY[c] ?? c).join(', ')}`
-    : error || errorClass
+  const why =
+    error || errorClass
       ? sourceReason(error, errorClass)
-      : '';
+      : unavailable?.length
+        ? `не отримано: ${unavailable.map((c) => CATEGORY[c] ?? c).join(', ')}`
+        : '';
   return `${source ? `${source}: ` : ''}${what}${why && ` (${why})`}`;
 }
 
@@ -51,6 +53,30 @@ function Problems({ problems }: { problems: BulkProblem[] }) {
         <li key={index}>{explain(problem)}</li>
       ))}
     </ul>
+  );
+}
+
+/** What the trouble of auxiliary sources leaves a found company without. */
+function Missing({
+  problems,
+  partner,
+}: {
+  problems: BulkProblem[];
+  partner: string | null | undefined;
+}) {
+  const ofPartner = ({ unavailable }: BulkProblem) =>
+    unavailable?.length === 1 && unavailable[0] === 'supportPartner';
+  const what = [
+    !problems.every(ofPartner) && 'контакти можуть бути неповними',
+    !partner && problems.some(ofPartner) && 'партнер супроводу невідомий',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <div className="text-amber-800">
+      {what && `${what[0]!.toUpperCase()}${what.slice(1)}:`}
+      <Problems problems={problems} />
+    </div>
   );
 }
 
@@ -95,6 +121,7 @@ function Found({ summary }: { summary: BulkSummary }) {
         )}
       </td>
       <td>{summary.dealers.join(', ') || '—'}</td>
+      <td>{summary.supportPartner || '—'}</td>
     </>
   );
 }
@@ -143,10 +170,7 @@ const Row = memo(function Row({
       <td>
         <span className={color}>{label}</span>
         {outcome === 'ok' && problems?.length ? (
-          <div className="text-amber-800">
-            Контакти можуть бути неповними:
-            <Problems problems={problems} />
-          </div>
+          <Missing problems={problems} partner={summary!.supportPartner} />
         ) : null}
       </td>
       {cells}

@@ -121,6 +121,20 @@ describe('ProvidersModule', () => {
     ]);
   });
 
+  it('takes an empty answer about the partner as unknown', async () => {
+    process.env['MOCK_PARTNER_FAULT'] = 'none';
+    const [, partner] = await load('mock,mock-partner');
+
+    expect([partner!.name, partner!.role]).toEqual([
+      'mock-partner',
+      'auxiliary',
+    ]);
+    // The mock has no such company, which this source cannot prove (D-15).
+    await expect(partner!.fetch('00000000')).resolves.toMatchObject({
+      status: 'unknown',
+    });
+  });
+
   it('fails on startup with auxiliary providers only', async () => {
     await expect(load('mock-requests')).rejects.toThrow(
       /PROVIDERS.*not auxiliary/,
@@ -378,7 +392,7 @@ describe('ProvidersModule', () => {
 
     it('lists the sources of the plugins among the known ones', async () => {
       await expect(load('nope')).rejects.toThrow(
-        /mock, mock-requests, mock-fallback, fixture-registry/,
+        /mock, mock-requests, mock-partner, mock-fallback, fixture-registry/,
       );
     });
   });

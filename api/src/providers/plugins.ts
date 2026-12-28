@@ -1,10 +1,11 @@
 import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as z from 'zod';
-import type {
-  CompanyDataProvider,
-  DataCategory,
-  ProviderRole,
+import {
+  type CompanyDataProvider,
+  type DataCategory,
+  type ProviderRole,
+  isSupportSource,
 } from './provider.interface.js';
 
 /** What the core gives to the factory of a plugin source. */
@@ -43,6 +44,7 @@ const CATEGORIES: Record<DataCategory, true> = {
   certificates: true,
   certificateRequests: true,
   vat: true,
+  supportPartner: true,
 };
 const ROLES: Record<ProviderRole, true> = {
   primary: true,
@@ -78,6 +80,14 @@ export function checkProvider(
     (provider.role === 'fallback') !== (provider.standsInFor !== undefined)
   ) {
     fields.push('standsInFor');
+  }
+  // Its empty answer is dropped whole, with whatever else it holds.
+  if (
+    result.success &&
+    isSupportSource(provider) &&
+    provider.categories.length > 1
+  ) {
+    fields.push('categories');
   }
   if (fields.length > 0) {
     throw new Error(

@@ -13,7 +13,7 @@ import {
 } from '../resilience/cached-provider.js';
 import {
   DeadlineProvider,
-  FALLBACK_RESERVE_MS,
+  reserveOf,
 } from '../resilience/deadline-provider.js';
 import { LimitProvider } from '../resilience/limit-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
@@ -24,6 +24,7 @@ import { SnapshotProvider } from '../resilience/snapshot-provider.js';
 import type { SnapshotStore } from '../resilience/snapshot-store.js';
 import {
   MockFallbackProvider,
+  MockPartnerProvider,
   MockProvider,
   MockRequestsProvider,
 } from './mock.provider.js';
@@ -32,6 +33,7 @@ import { checkProvider, loadPlugins } from './plugins.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
+  isSupportSource,
 } from './provider.interface.js';
 import { ContentCheck, Probes } from './probes.js';
 
@@ -50,6 +52,13 @@ const AVAILABLE = new Map<string, ProviderFactory>([
     (config) =>
       new MockRequestsProvider({
         fault: config.get('MOCK_REQUESTS_FAULT', { infer: true }),
+      }),
+  ],
+  [
+    'mock-partner',
+    (config) =>
+      new MockPartnerProvider({
+        fault: config.get('MOCK_PARTNER_FAULT', { infer: true }),
       }),
   ],
   [
@@ -131,7 +140,7 @@ async function createProviders(
 
   // A fallback is asked once its source has failed, and gets what is then left
   // of the deadline of the request: at least the reserve (D-12).
-  const reserveMs = Math.min(FALLBACK_RESERVE_MS, Math.floor(deadlineMs / 2));
+  const reserveMs = reserveOf(deadlineMs);
   const deadlineOf = ({ name }: CompanyDataProvider) =>
     fallbacks.has(name) ? deadlineMs - reserveMs : deadlineMs;
 
@@ -140,7 +149,7 @@ async function createProviders(
     states.register(name);
     const probed = new ContentCheck(provider, probeCode);
     const checked =
-      provider.role === 'fallback'
+      provider.role === 'fallback' || isSupportSource(provider)
         ? new FallbackContent(probed, probeCode)
         : probed;
     const guarded = new BreakerProvider(checked, {

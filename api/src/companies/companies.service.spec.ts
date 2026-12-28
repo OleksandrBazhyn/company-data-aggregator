@@ -1453,3 +1453,439 @@ describe('CompaniesService.lookup with a remembered auxiliary answer', () => {
     });
   });
 });
+
+describe('CompaniesService.lookup with a support partner source', () => {
+  const NOW = new Date('2026-06-20T12:00:00.000Z');
+  const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+  const licenses = (
+    reports = '2027-01-01',
+    payroll = '2027-01-01',
+  ): ProviderResult => ({
+    licenses: [
+      {
+        externalId: '1',
+        type: 'LOCAL',
+        issuedAt: '2026-01-01',
+        modules: [
+          { name: 'reports', expiresAt: reports },
+          { name: 'payroll', expiresAt: payroll },
+        ],
+      },
+    ],
+  });
+
+  /** A licenses source whose answer the test may change. */
+  function main(first: ProviderResponse = found(licenses())) {
+    const fetch = jest
+      .fn<CompanyDataProvider['fetch']>()
+      .mockResolvedValue(first);
+    return {
+      provider: {
+        ...fake('a', first),
+        categories: ['licenses'] as const,
+        fetch,
+      },
+      says: (response: ProviderResponse) => fetch.mockResolvedValue(response),
+    };
+  }
+
+  const partnered = (
+    supportPartner: string,
+    at = NOW.toISOString(),
+  ): ProviderResponse => ({
+    status: 'found',
+    data: { supportPartner },
+    fetchedAt: at,
+  });
+
+  /** Remembers its last live answer, as the snapshot layer does. */
+  function support() {
+    let stored: { data: ProviderResult; fetchedAt: string } | undefined;
+    let cached: ProviderResponse | undefined;
+    const fetch = jest.fn<CompanyDataProvider['fetch']>();
+    const answers = (response: ProviderResponse) =>
+      fetch.mockImplementation(() => {
+        if (response.status === 'found' && !response.stale) stored = response;
+        return Promise.resolve(response);
+      });
+    answers(partnered('First partner'));
+    const stands = jest.fn(() => true);
+    const recall = jest.fn(() =>
+      Promise.resolve(stored && { ...stored, stands }),
+    );
+    const provider = {
+      ...fake('partner', unknown),
+      categories: ['supportPartner'] as const,
+      role: 'auxiliary' as const,
+      fetch,
+      peek: jest.fn(() => cached),
+      recall,
+      deadlineMs: 5000,
+    };
+    return {
+      provider,
+      fetch,
+      recall,
+      stands,
+      answers,
+      caches: (response?: ProviderResponse) => (cached = response),
+      stores: (supportPartner: string, fetchedAt: string) =>
+        (stored = { data: { supportPartner }, fetchedAt }),
+    };
+  }
+
+  const serve = (providers: CompanyDataProvider[], names?: string[]) =>
+    new CompaniesService(
+      providers,
+      new MetricsService(),
+      { record: () => {} } as unknown as CompanyRecorder,
+      MAX_AGE_MS,
+      names,
+    );
+
+  /** A service which has asked the partner once. */
+  async function asked(names?: string[]) {
+    const source = main();
+    const partner = support();
+    const service = serve([source.provider, partner.provider], names);
+    await service.lookup(CODE);
+    jest.setSystemTime(NOW.getTime() + 60_000);
+    partner.fetch.mockClear();
+    partner.answers(partnered('Second partner', new Date().toISOString()));
+    return { source, partner, service };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('gives the partner and says where it came from', async () => {
+    const source = main();
+    const partner = support();
+
+    const result = await serve([source.provider, partner.provider]).lookup(
+      CODE,
+    );
+
+    expect(result.supportPartner).toBe('First partner');
+    expect(result.sources['partner']).toEqual({
+      status: 'found',
+      origin: 'live',
+      fetchedAt: NOW.toISOString(),
+    });
+  });
+
+  it('is asked at once when nothing is known, with nothing read', async () => {
+    const source = main();
+    const partner = support();
+    source.provider.fetch.mockReturnValue(
+      new Promise<ProviderResponse>(() => undefined),
+    );
+
+    void serve([source.provider, partner.provider])
+      .lookup(CODE)
+      .catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+    expect(partner.recall).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(5000);
+  });
+
+  it('is not asked while the reporting module is the same', async () => {
+    const { partner, service } = await asked();
+
+    const result = await service.lookup(CODE);
+
+    expect(partner.fetch).not.toHaveBeenCalled();
+    expect(result.supportPartner).toBe('First partner');
+    expect(result.sources['partner']).toMatchObject({
+      status: 'found',
+      origin: 'cache',
+    });
+  });
+
+  it('is not asked when only another module has changed', async () => {
+    const { source, partner, service } = await asked();
+    source.says(found(licenses('2027-01-01', '2029-01-01')));
+
+    await service.lookup(CODE);
+
+    expect(partner.fetch).not.toHaveBeenCalled();
+  });
+
+  it('is asked, past the cache, once the reporting module has changed', async () => {
+    const { source, partner, service } = await asked();
+    partner.caches(partnered('First partner'));
+    source.says(found(licenses('2028-01-01')));
+
+    const result = await service.lookup(CODE);
+
+    expect(partner.fetch).toHaveBeenCalledWith(
+      CODE,
+      expect.objectContaining({ refresh: true }),
+    );
+    expect(result.supportPartner).toBe('Second partner');
+
+    partner.caches();
+    await service.lookup(CODE);
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes by the configured module names', async () => {
+    const { source, partner, service } = await asked(['payroll']);
+
+    source.says(found(licenses('2028-01-01')));
+    await service.lookup(CODE);
+    expect(partner.fetch).not.toHaveBeenCalled();
+
+    source.says(found(licenses('2028-01-01', '2028-01-01')));
+    await service.lookup(CODE);
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, ProviderResponse]>([
+    ['failed', failed],
+    ['cannot tell', unknown],
+    [
+      'gave stale data',
+      {
+        ...found(licenses()),
+        stale: { errorClass: 'transient', reason: 'network' },
+      } as ProviderResponse,
+    ],
+    [
+      'left the licenses out',
+      {
+        ...found(licenses()),
+        unavailable: ['licenses'],
+      } as ProviderResponse,
+    ],
+    ['gave no licenses at all', found({ name: 'Company' })],
+    ['gave a module without a date', found(licenses(''))],
+  ])('is asked when the licenses source %s', async (_, response) => {
+    const { source, partner, service } = await asked();
+    source.says(response);
+
+    await service.lookup(CODE).catch(() => undefined);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked for a refresh', async () => {
+    const { partner, service } = await asked();
+
+    await service.lookup(CODE, { refresh: true });
+
+    expect(partner.fetch).toHaveBeenCalledWith(
+      CODE,
+      expect.objectContaining({ refresh: true }),
+    );
+  });
+
+  it('is asked when its answer is older than allowed', async () => {
+    const { partner, service } = await asked();
+    jest.setSystemTime(NOW.getTime() + MAX_AGE_MS + 1);
+
+    await service.lookup(CODE);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked when the store holds an older answer than the one seen', async () => {
+    const { partner, service } = await asked();
+    partner.stores('Old partner', '2026-06-01T00:00:00.000Z');
+
+    await service.lookup(CODE);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked when its answer may no longer be given', async () => {
+    const { partner, service } = await asked();
+    partner.stands.mockReturnValue(false);
+
+    await service.lookup(CODE);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when the call it needs fails', () => {
+    async function changed(response: ProviderResponse = failed) {
+      const known = await asked();
+      known.source.says(found(licenses('2028-01-01')));
+      known.partner.answers(response);
+      return known;
+    }
+
+    it('gives what is remembered, marked stale, and asks again', async () => {
+      const { partner, service } = await changed();
+
+      const result = await service.lookup(CODE);
+
+      expect(result.supportPartner).toBe('First partner');
+      expect(result.sources['partner']).toMatchObject({
+        origin: 'stale',
+        errorClass: 'transient',
+      });
+      await service.lookup(CODE);
+      expect(partner.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses it to a caller who takes no stale data', async () => {
+      const { service } = await changed();
+
+      const result = await service.lookup(CODE, { stale: false });
+
+      expect(result.supportPartner).toBeNull();
+      expect(result.sources['partner']).toMatchObject({ status: 'failed' });
+    });
+
+    it('gives nothing after our own fault', async () => {
+      const { service } = await changed({
+        status: 'failed',
+        errorClass: 'our_fault',
+        reason: 'auth',
+      });
+
+      const result = await service.lookup(CODE);
+
+      expect(result.supportPartner).toBeNull();
+    });
+  });
+
+  it('says it does not know after an empty answer, and asks again', async () => {
+    const source = main();
+    const partner = support();
+    partner.answers(unknown);
+    const service = serve([source.provider, partner.provider]);
+
+    const result = await service.lookup(CODE);
+    await service.lookup(CODE);
+
+    expect(result.supportPartner).toBeNull();
+    expect(result.sources['partner']).toEqual({
+      status: 'unknown',
+      unavailable: ['supportPartner'],
+    });
+    expect(partner.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when the reporting module has changed', () => {
+    async function changed(response: ProviderResponse) {
+      const known = await asked();
+      known.source.says(found(licenses('2028-01-01')));
+      known.partner.answers(response);
+      await known.service.lookup(CODE);
+      known.partner.fetch.mockClear();
+      jest.setSystemTime(NOW.getTime() + 120_000);
+      return known;
+    }
+
+    it.each<[string, ProviderResponse]>([
+      [
+        'a stale answer',
+        {
+          ...partnered('First partner'),
+          stale: { errorClass: 'transient', reason: 'timeout' },
+        } as ProviderResponse,
+      ],
+      [
+        'an answer cached before',
+        { ...partnered('First partner'), cached: true } as ProviderResponse,
+      ],
+    ])('asks again after %s', async (_, response) => {
+      const { partner, service } = await changed(response);
+
+      await service.lookup(CODE);
+
+      expect(partner.fetch).toHaveBeenCalledWith(
+        CODE,
+        expect.objectContaining({ refresh: true }),
+      );
+    });
+
+    // The call which outlived the deadline has filled them both.
+    it.each(['cache', 'store'] as const)(
+      'takes from the %s the answer given since',
+      async (from) => {
+        const { partner, service } = await changed(failed);
+        const at = new Date(NOW.getTime() + 90_000).toISOString();
+        if (from === 'cache') partner.caches(partnered('Late partner', at));
+        else partner.stores('Late partner', at);
+
+        const result = await service.lookup(CODE);
+
+        expect(partner.fetch).not.toHaveBeenCalled();
+        expect(result.supportPartner).toBe('Late partner');
+        partner.caches();
+        partner.stores('Late partner', at);
+        await service.lookup(CODE);
+        expect(partner.fetch).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it.each(['cache', 'store'] as const)(
+    'takes from the %s the answer of a first call which gave none in time',
+    async (from) => {
+      const source = main();
+      const partner = support();
+      partner.answers(failed);
+      const service = serve([source.provider, partner.provider]);
+      await service.lookup(CODE);
+      partner.fetch.mockClear();
+      const at = new Date(NOW.getTime() + 30_000).toISOString();
+      if (from === 'cache') partner.caches(partnered('Late partner', at));
+      else partner.stores('Late partner', at);
+      jest.setSystemTime(NOW.getTime() + 60_000);
+
+      const result = await service.lookup(CODE);
+      partner.caches();
+      partner.stores('Late partner', at);
+      await service.lookup(CODE);
+
+      expect(result.supportPartner).toBe('Late partner');
+      expect(partner.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves time of the deadline to ask when the licenses hang', async () => {
+    const { source, partner, service } = await asked();
+    source.provider.fetch.mockReturnValue(
+      new Promise<ProviderResponse>(() => undefined),
+    );
+
+    const result = service.lookup(CODE).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(2999);
+    expect(partner.fetch).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(partner.fetch).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(2000);
+    await result;
+  });
+
+  it('is taken only from a source which declares it', async () => {
+    const other = fake(
+      'b',
+      found({ name: 'Company', supportPartner: 'Not asked for' }),
+    );
+
+    const result = await serve([other]).lookup(CODE);
+
+    expect(result.supportPartner).toBeNull();
+  });
+
+  it('proves nothing about the company', async () => {
+    const partner = support();
+
+    await expect(
+      serve([main(notFound).provider, partner.provider]).lookup(CODE),
+    ).rejects.toThrow(NotFoundException);
+  });
+});

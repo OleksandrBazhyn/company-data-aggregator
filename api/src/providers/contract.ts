@@ -125,6 +125,7 @@ const data = z.strictObject({
   licenses: z.array(license).optional(),
   certificates: z.array(certificate).optional(),
   certificateRequests: z.array(certificateRequest).optional(),
+  supportPartner: key.optional(),
   vat: z
     .strictObject({
       isPayer: z.boolean(),

@@ -23,6 +23,7 @@ export const CATEGORY: Record<Category, string> = {
   certificates: 'сертифікати',
   certificateRequests: 'контакти з заявок',
   vat: 'статус ПДВ',
+  supportPartner: 'партнер супроводу',
 };
 
 /** A date of the API is a calendar day: no `Date`, which would shift it. */

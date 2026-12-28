@@ -618,3 +618,60 @@ test('keeps the refresh button while retrying after an error', async () => {
   ).toBe(true);
   await next.answer(json(company()));
 });
+
+const partnerOnly = { unavailable: ['supportPartner'] };
+
+test('names the support partner', async () => {
+  await show({
+    supportPartner: 'Demo-support',
+    sources: { registry: live, partner: live },
+  });
+
+  expect(screen.getByRole('article').textContent).toContain(
+    'Партнер супроводу: Demo-support',
+  );
+  expect(warning()).toBeUndefined();
+});
+
+test('doubts nothing when the support partner is not known', async () => {
+  await show({
+    supportPartner: null,
+    sources: {
+      registry: live,
+      partner: { status: 'unknown', ...partnerOnly },
+    },
+  });
+
+  expect(screen.getByRole('article').textContent).toContain(
+    'Партнер супроводу: невідомо',
+  );
+  expect(warning()).toBeUndefined();
+  for (const name of ['ПДВ', 'Модулі', 'Ліцензії', 'Сертифікати']) {
+    expect(text(name)).not.toContain('можуть бути');
+    expect(text(name)).not.toContain('Невідомо: не всі');
+  }
+});
+
+test('doubts only the support partner when it is stale', async () => {
+  await show({
+    supportPartner: 'Demo-support',
+    sources: {
+      registry: live,
+      partner: {
+        ...live,
+        origin: 'stale',
+        errorClass: 'transient',
+        error: 'timeout',
+        ...partnerOnly,
+      },
+    },
+  });
+
+  expect(screen.getByRole('article').textContent).toContain(
+    'Дані про партнера можуть бути',
+  );
+  expect(warning()).toContain('partner: застарілі дані');
+  expect(text('Джерела')).toContain('Джерело не відповіло вчасно');
+  expect(text('Сертифікати')).not.toContain('можуть бути');
+  expect(text('ПДВ')).not.toContain('можуть бути');
+});

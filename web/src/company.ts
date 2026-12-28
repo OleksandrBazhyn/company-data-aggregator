@@ -1,7 +1,12 @@
 // The answer of `GET /companies/{code}`, as far as the page shows it.
 
 export type Category =
-  'name' | 'licenses' | 'certificates' | 'certificateRequests' | 'vat';
+  | 'name'
+  | 'licenses'
+  | 'certificates'
+  | 'certificateRequests'
+  | 'vat'
+  | 'supportPartner';
 
 export interface SourceState {
   status: string;
@@ -49,6 +54,7 @@ export interface Certificate {
 export interface Company {
   edrpou: string;
   name: string | null;
+  supportPartner?: string | null;
   vat: Vat | null;
   licenses: License[];
   modules: (Module & { status: string })[];
@@ -93,6 +99,7 @@ const source = object({
 const company = object({
   edrpou: text,
   name: optional(text),
+  supportPartner: optional(text),
   vat: optional(
     object({
       isPayer: flag,
