@@ -30,6 +30,7 @@ export class RetryProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   /** The longest that both attempts and the pause between them may take. */
   readonly timeoutMs: number;
   readonly concurrency?: number;
@@ -44,6 +45,7 @@ export class RetryProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.concurrency = provider.concurrency;
     this.attemptTimeoutMs = provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
     this.timeoutMs = 2 * this.attemptTimeoutMs + RETRY_BASE_DELAY_MS;

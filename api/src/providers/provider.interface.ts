@@ -35,6 +35,8 @@ export interface ProviderFailure {
   reason: ProviderFailureReason;
   /** Absent when the source gave no HTTP answer. */
   httpStatus?: number;
+  /** Set by the core, never by a source: nothing may answer in its place. */
+  noStandIn?: true;
 }
 
 /**
@@ -90,6 +92,8 @@ export interface CompanyDataProvider {
   /** How long a result is fresh, and how long it may be served if the source fails. */
   readonly ttl: { readonly freshSec: number; readonly staleSec: number };
   readonly role: ProviderRole;
+  /** The `primary` source a `fallback` stands in for; only a fallback has it. */
+  readonly standsInFor?: string;
   /** Sources with a login may need far more than the default (D-12). */
   readonly timeoutMs?: number;
   /** How many calls may run at once, at least 1; the rest wait in a queue. */

@@ -1,14 +1,24 @@
 import { jest } from '@jest/globals';
-import { Logger } from '@nestjs/common';
+import { BadGatewayException, Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
+import {
+  CompaniesService,
+  type CompanyLookup,
+} from '../companies/companies.service.js';
+import type { CompanyRecorder } from '../companies/company-recorder.js';
 import { parseEnv } from '../config/env.js';
+import { MetricsService } from '../metrics/metrics.service.js';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DEFAULT_PROVIDER_CONCURRENCY } from '../resilience/limit-provider.js';
 import { RETRY_BASE_DELAY_MS } from '../resilience/retry-provider.js';
 import { httpFailure } from './http-failure.js';
-import { MockProvider, MockRequestsProvider } from './mock.provider.js';
+import {
+  MockFallbackProvider,
+  MockProvider,
+  MockRequestsProvider,
+} from './mock.provider.js';
 import {
   COMPANY_PROVIDERS,
   type CompanyDataProvider,
@@ -143,6 +153,206 @@ describe('ProvidersModule', () => {
     }
   });
 
+  describe('fallback', () => {
+    afterEach(() => {
+      delete process.env['REQUEST_DEADLINE_MS'];
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    });
+
+    it('builds the fallback mock with the source it stands in for', async () => {
+      const [, fallback] = await load('mock,mock-fallback');
+
+      expect([fallback!.role, fallback!.standsInFor]).toEqual([
+        'fallback',
+        'mock',
+      ]);
+    });
+
+    async function loadFixture(providers: string, target?: string) {
+      process.env['PLUGINS'] = './test/fixtures/fallback-plugin.mjs';
+      if (target) process.env['FIXTURE_STANDS_IN_FOR'] = target;
+      try {
+        return await load(providers);
+      } finally {
+        delete process.env['PLUGINS'];
+        delete process.env['FIXTURE_STANDS_IN_FOR'];
+      }
+    }
+
+    it.each([
+      ['left out of PROVIDERS', 'mock', 'fixture-fallback'],
+      ['unknown', 'nope', 'mock,fixture-fallback'],
+      ['not primary', 'mock-requests', 'mock,mock-requests,fixture-fallback'],
+    ])('fails on startup if the target is %s', async (_, target, names) => {
+      await expect(loadFixture(names, target)).rejects.toThrow(
+        new RegExp(`"fixture-fallback".*"${target}".*primary`),
+      );
+    });
+
+    it('fails on startup for two fallbacks of one source', async () => {
+      await expect(
+        loadFixture('mock,mock-fallback,fixture-fallback'),
+      ).rejects.toThrow(/"mock".*more than one fallback/);
+    });
+
+    it('stores no snapshot of it', async () => {
+      const save = jest.spyOn(providerSnapshot, 'upsert');
+      const read = jest.spyOn(providerSnapshot, 'findUnique');
+      const [, fallback] = await load('mock,mock-fallback');
+
+      await expect(fallback!.fetch('12345678')).resolves.toMatchObject({
+        status: 'found',
+      });
+
+      expect(save).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('asks it again on a refresh only', async () => {
+      const source = jest.spyOn(MockFallbackProvider.prototype, 'fetch');
+      const [, fallback] = await load('mock,mock-fallback');
+
+      await fallback!.fetch('12345678');
+      await expect(fallback!.fetch('12345678')).resolves.toMatchObject({
+        cached: true,
+      });
+      await fallback!.fetch('12345678', { refresh: true });
+
+      expect(source).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not keep an empty answer of it', async () => {
+      const source = jest
+        .spyOn(MockFallbackProvider.prototype, 'fetch')
+        .mockResolvedValue({
+          status: 'found',
+          fetchedAt: '2026-01-01T00:00:00.000Z',
+          data: { certificates: [] },
+        });
+      const [, fallback] = await load('mock,mock-fallback');
+
+      await fallback!.fetch('12345678');
+      await expect(fallback!.fetch('12345678')).resolves.toMatchObject({
+        status: 'unknown',
+      });
+
+      expect(source).toHaveBeenCalledTimes(2);
+    });
+
+    describe('deadline', () => {
+      const CODE = '12345678';
+      const RESERVE_MS = 2000;
+      const never = () => new Promise<never>(() => undefined);
+      const spareList: ProviderResponse = {
+        status: 'found',
+        fetchedAt: '2026-01-01T00:00:00.000Z',
+        data: {
+          certificates: [
+            {
+              serial: '1',
+              name: 'Holder',
+              type: 'Key',
+              crypt: 'UNKNOWN',
+              status: 'UNKNOWN',
+              endDate: null,
+            },
+          ],
+        },
+      };
+      let main: jest.Spied<MockProvider['fetch']>;
+      let spare: jest.Spied<MockFallbackProvider['fetch']>;
+
+      beforeEach(() => {
+        jest.spyOn(Logger.prototype, 'warn').mockReturnValue();
+        main = jest
+          .spyOn(MockProvider.prototype, 'fetch')
+          .mockImplementation(never);
+        spare = jest
+          .spyOn(MockFallbackProvider.prototype, 'fetch')
+          .mockImplementation(never);
+      });
+      afterEach(() => {
+        Reflect.deleteProperty(MockFallbackProvider.prototype, 'timeoutMs');
+      });
+
+      /** A lookup under way, over the providers of the module. */
+      async function lookup(deadlineMs = 10_000) {
+        process.env['REQUEST_DEADLINE_MS'] = String(deadlineMs);
+        const providers = await load('mock,mock-fallback');
+        jest.useFakeTimers();
+        const service = new CompaniesService(providers, new MetricsService(), {
+          record: () => undefined,
+        } as unknown as CompanyRecorder);
+        const state: { result?: CompanyLookup; error?: unknown } = {};
+        void service.lookup(CODE).then(
+          (result) => (state.result = result),
+          (error: unknown) => (state.error = error),
+        );
+        return state;
+      }
+      const drain = () => jest.advanceTimersByTimeAsync(60_000);
+
+      it.each<[string, number | undefined, number, number]>([
+        ['has no timeout of its own', undefined, 10_000, 8000],
+        ['has a timeout over half the deadline', 9000, 10_000, 8000],
+        ['has a timeout under the reserve', 1500, 10_000, 8000],
+        ['shares a short deadline', undefined, 3000, 1500],
+      ])(
+        'gives up on a hung source in time for a fallback which %s',
+        async (_, timeoutMs, deadlineMs, mainMs) => {
+          if (timeoutMs !== undefined) {
+            Object.defineProperty(MockFallbackProvider.prototype, 'timeoutMs', {
+              value: timeoutMs,
+              configurable: true,
+            });
+          }
+          const state = await lookup(deadlineMs);
+
+          await jest.advanceTimersByTimeAsync(mainMs - 1);
+          expect(spare).not.toHaveBeenCalled();
+          await jest.advanceTimersByTimeAsync(1);
+          expect(spare).toHaveBeenCalled();
+          await jest.advanceTimersByTimeAsync(deadlineMs - mainMs - 1);
+          expect(state).toEqual({});
+          await jest.advanceTimersByTimeAsync(1);
+          expect(state.error).toBeInstanceOf(BadGatewayException);
+          await drain();
+        },
+      );
+
+      it('gives a fallback all that a fast failure has left', async () => {
+        main.mockResolvedValue(httpFailure(403));
+        spare.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve(spareList), RESERVE_MS + 1000),
+            ),
+        );
+        const state = await lookup();
+
+        await jest.advanceTimersByTimeAsync(RESERVE_MS + 1000);
+
+        expect(state.result?.certificates).toHaveLength(1);
+        await drain();
+      });
+
+      it('leaves the whole deadline to a source without a fallback', async () => {
+        process.env['REQUEST_DEADLINE_MS'] = '10000';
+        const [mock] = await load('mock');
+        jest.useFakeTimers();
+        let answered = false;
+        void mock!.fetch(CODE).then(() => (answered = true));
+
+        await jest.advanceTimersByTimeAsync(9999);
+        expect(answered).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(answered).toBe(true);
+        await drain();
+      });
+    });
+  });
+
   it('fails on startup for an unknown provider', async () => {
     await expect(load('mock,nope')).rejects.toThrow(/nope/);
   });
@@ -168,7 +378,7 @@ describe('ProvidersModule', () => {
 
     it('lists the sources of the plugins among the known ones', async () => {
       await expect(load('nope')).rejects.toThrow(
-        /mock, mock-requests, fixture-registry/,
+        /mock, mock-requests, mock-fallback, fixture-registry/,
       );
     });
   });

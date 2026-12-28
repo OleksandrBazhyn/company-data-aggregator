@@ -115,7 +115,7 @@ const variables = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   // Comma-separated names of the enabled data providers.
-  PROVIDERS: list('mock,mock-requests').pipe(
+  PROVIDERS: list('mock,mock-requests,mock-fallback').pipe(
     z.array(z.string()).min(1, 'must name at least one provider'),
   ),
   // Modules with more sources, loaded at startup: paths or package names.
@@ -231,6 +231,7 @@ const variables = z.object({
   // Break a mock provider on purpose, to see how the service copes.
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
   MOCK_REQUESTS_FAULT: z.enum(MOCK_FAULTS).default('none'),
+  MOCK_FALLBACK_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
 
 const envSchema = variables

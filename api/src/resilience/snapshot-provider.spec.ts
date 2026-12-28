@@ -570,7 +570,11 @@ describe('SnapshotProvider', () => {
       const { provider, fetch } = await withSnapshot(rejected);
 
       await expect(provider.probe(CODE)).resolves.toEqual(rejected);
-      await expect(taken(provider)).resolves.toEqual(down);
+      // Nothing else may answer in its place either.
+      await expect(taken(provider)).resolves.toEqual({
+        ...down,
+        noStandIn: true,
+      });
 
       fetch.mockResolvedValue(found('probed'));
       await provider.probe(CODE);

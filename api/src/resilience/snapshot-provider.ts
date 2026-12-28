@@ -35,6 +35,17 @@ interface CodeState {
   next?: Write;
 }
 
+/**
+ * Whether anything may answer for a source which has failed: a snapshot, or
+ * another source (D-10).
+ */
+export function mayStandIn({
+  errorClass,
+  noStandIn,
+}: ProviderFailure): boolean {
+  return errorClass !== 'our_fault' && !noStandIn;
+}
+
 /** A snapshot read ahead of the moment it may be needed. */
 export interface PreparedSnapshot {
   /**
@@ -62,6 +73,7 @@ export class SnapshotProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   /** The time of the source plus the time to read a snapshot after it. */
   readonly timeoutMs: number;
   readonly concurrency?: number;
@@ -89,6 +101,7 @@ export class SnapshotProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.concurrency = provider.concurrency;
     this.timeoutMs =
       (provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS) +
@@ -143,7 +156,9 @@ export class SnapshotProvider implements CompanyDataProvider {
 
     return {
       take: () =>
-        this.access.refused || state.absences !== absences ? failure : read,
+        this.access.refused || state.absences !== absences
+          ? { ...failure, noStandIn: true }
+          : read,
       done: () => this.release(code, state),
     };
   }
@@ -272,7 +287,7 @@ export class SnapshotProvider implements CompanyDataProvider {
     failure: ProviderFailure,
     state: CodeState,
   ): Promise<ProviderResponse> {
-    if (failure.errorClass === 'our_fault') return failure;
+    if (!mayStandIn(failure)) return failure;
 
     let snapshot: Snapshot | undefined;
     try {

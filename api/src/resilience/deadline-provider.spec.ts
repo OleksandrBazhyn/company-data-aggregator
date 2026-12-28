@@ -31,6 +31,7 @@ const timedOut: ProviderResponse = {
   errorClass: 'transient',
   reason: 'timeout',
 };
+const withheld = { ...timedOut, noStandIn: true };
 const staleAfterDeadline: ProviderResponse = {
   ...found('saved'),
   stale: { errorClass: 'transient', reason: 'timeout' },
@@ -264,7 +265,7 @@ describe('DeadlineProvider', () => {
     it('gives no snapshot from then on', async () => {
       const context = await answeredLate(rejected);
 
-      await expect(atDeadline(context)).resolves.toEqual(timedOut);
+      await expect(atDeadline(context)).resolves.toEqual(withheld);
     });
 
     // A rejected input says something about one code, not about our access.
@@ -281,7 +282,7 @@ describe('DeadlineProvider', () => {
       const context = await answeredLate(rejected);
       await answer(context, httpFailure(status));
 
-      await expect(atDeadline(context)).resolves.toEqual(timedOut);
+      await expect(atDeadline(context)).resolves.toEqual(withheld);
     });
 
     it.each([
@@ -292,7 +293,7 @@ describe('DeadlineProvider', () => {
       const context = await answeredLate(rejected);
       await answer(context, failure);
 
-      await expect(atDeadline(context)).resolves.toEqual(timedOut);
+      await expect(atDeadline(context)).resolves.toEqual(withheld);
     });
 
     it.each([
@@ -317,7 +318,7 @@ describe('DeadlineProvider', () => {
 
       await advance(DEADLINE_MS);
 
-      expect(answer.value).toEqual(timedOut);
+      expect(answer.value).toEqual(withheld);
     });
 
     it('drops the snapshot it has already read', async () => {
@@ -330,7 +331,7 @@ describe('DeadlineProvider', () => {
       calls[1]!(rejected);
       await advance(1);
 
-      expect(answer.value).toEqual(timedOut);
+      expect(answer.value).toEqual(withheld);
     });
   });
 
@@ -351,7 +352,7 @@ describe('DeadlineProvider', () => {
       await refreshed;
       await advance(1);
 
-      expect(answer.value).toEqual(timedOut);
+      expect(answer.value).toEqual(withheld);
     },
   );
 

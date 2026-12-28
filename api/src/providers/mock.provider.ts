@@ -174,6 +174,31 @@ export class MockRequestsProvider extends MockSource {
 }
 
 /**
+ * The certificates of `MockProvider` as another source knows them: without the
+ * media and without telling which are revoked.
+ */
+export class MockFallbackProvider extends MockSource {
+  readonly name = 'mock-fallback';
+  readonly categories: readonly DataCategory[] = ['certificates'];
+  readonly role = 'fallback';
+  readonly standsInFor = 'mock';
+
+  protected data(code: string, seed: number, now: Date): ProviderResult {
+    return {
+      certificates: certificates(code, seed, now).map((known) => {
+        const certificate: Certificate = {
+          ...known,
+          crypt: 'UNKNOWN',
+          status: 'UNKNOWN',
+        };
+        delete certificate.storageType;
+        return certificate;
+      }),
+    };
+  }
+}
+
+/**
  * Resolves to `false` if cancelled. Built on the global `setTimeout`, which fake
  * timers control, unlike the one of `node:timers/promises`.
  */

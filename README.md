@@ -2,7 +2,7 @@
 
 External sources can hold good data and still be hard to reach: they are slow, they refuse a hosting address, their sessions expire, or they answer `200 OK` with no data in it. This service sits between such sources and its users, and is mostly about what happens when one of them misbehaves.
 
-The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and two mock sources with fictional data. Adapters for real sources will live in a private repository and are loaded as [plugins](#plugins).
+The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and mock sources with fictional data. Adapters for real sources will live in a private repository and are loaded as [plugins](#plugins).
 
 It is a rewrite of an earlier service of mine. AI agents do the work task by task against a written [plan](docs/plan.md), [decision log](docs/decisions.md) and [rules](CLAUDE.md) (in Ukrainian); I approve and merge every pull request, and `main` only accepts pull requests with green CI.
 
@@ -26,6 +26,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | Each source is `healthy`, `degraded`, `down` or `auth_failed`; it gets worse at once and is healthy again only after 3 successes in a row and 5 minutes without a failure. The state and the history of changes are kept in Postgres and shown in `/metrics` and the log | [`source-state.spec.ts`](api/src/alerts/source-state.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts), [break a source](#break-a-source) |
 | Every change of state, and every start, leaves an alert event in Postgres, written in one transaction with the change, so a restart does not lose it | [`alert-event.spec.ts`](api/src/alerts/alert-event.spec.ts), [`source-state.e2e-spec.ts`](api/test/source-state.e2e-spec.ts) |
 | The events are posted to a webhook, signed, and retried with growing pauses for up to a day; a source which stays `down` is announced again every hour; two senders do not post one event twice; the database is not polled | [`outbox-sender.spec.ts`](api/src/alerts/outbox-sender.spec.ts), [`webhook.e2e-spec.ts`](api/test/webhook.e2e-spec.ts), [contract](docs/alerts-contract.md), [receive the alerts](#receive-the-alerts) |
+| A fallback source is asked only when the source it stands in for has failed and no old answer may be given. Its list is marked `partial`, no certificate of it is called valid, and it is neither stored nor repeated as `stale` | [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`fallback.e2e-spec.ts`](api/test/fallback.e2e-spec.ts), [break a source](#break-a-source) |
 | An auxiliary source only adds contacts to certificates: its requests are never returned, it has no say in 404 or 502, and when it fails the answer comes without them. A slow one still holds the answer, up to the deadline of the request | [`enrich.spec.ts`](api/src/domain/enrich.spec.ts), [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`auxiliary.e2e-spec.ts`](api/test/auxiliary.e2e-spec.ts) |
 | With `PROBE_CODE` set, every source is asked for that company every hour (a setting), past the cache; "not found" or an empty answer makes it `degraded`, and a source can recover without traffic | [`probes.spec.ts`](api/src/providers/probes.spec.ts), [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts), [probes and heartbeat](#probes-and-heartbeat) |
 | With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
@@ -105,7 +106,7 @@ source_breaker_state{source="mock",state="closed"} 1
 http_requests_total{method="GET",route="/companies/:edrpou",status="502"} 1
 ```
 
-Three requests in a row for `99999999` also open the mock's circuit breaker: for 60 s every code that is not in the cache fails the same way (`502`, or old data marked `stale`).
+Three requests in a row for `99999999` also open the mock's circuit breaker: for 60 s every code that is not in the cache fails the same way (`502`, or old data marked `stale`). The reserved code breaks every mock, so the breaker of `mock-fallback` opens too, and no `partial` list comes either.
 
 The mock takes 200–500 ms to answer. Ask for the same company twice and the second answer comes from the cache in a few milliseconds; `responseTime` in the log shows it, and so does `sources` in the answer:
 
@@ -121,7 +122,7 @@ The mock takes 200–500 ms to answer. Ask for the same company twice and the se
 | `live`    | was just given by it                                                                |
 | `cache`   | is its earlier answer, still fresh                                                  |
 | `stale`   | is its earlier answer, because it failed now; `errorClass` and `error` say how      |
-| `partial` | was just given by it with some categories missing; `unavailable` lists them         |
+| `partial` | is incomplete, with the missing categories in `unavailable`; a fallback's always is |
 
 `origin` and `fetchedAt` come with `found` and `not_found`. With `?stale=false` a source that would give stale data is reported as `failed` with the same `errorClass` and `error`; if no source has data then, the answer is `502`.
 
@@ -142,7 +143,9 @@ curl -i -H "$AUTH" http://localhost:3000/companies/12345678
 | `empty`           | returns 200 without the expected data         |
 | `expired_session` | returns 200 with a login page instead of data |
 
-`mock` is the only source which can say anything about a company: one it has answered for in the last 24 hours comes back as `200` with `"origin": "stale"`; any other ends in `502 Bad Gateway`. With `server_error` the mock is asked twice. With `slow` the answer comes at the 10 s deadline of the request (`REQUEST_DEADLINE_MS`), while the second attempt is still running. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
+A company `mock` has answered for in the last 24 hours comes back as `200` with `"origin": "stale"`. For any other, `mock-fallback` is asked: the answer is `200` with its certificates, marked `partial`, none of them `active`, as its list does not tell which are revoked. With `server_error` the mock is asked twice. A source which has a fallback leaves it 2 s of the 10 s deadline of the request (`REQUEST_DEADLINE_MS`), or half of a deadline under 4 s: with `slow` the mock is given up on after 8 s, while its second attempt is still running. The fallback gets all that is left of the deadline when it is asked, so more after a quick failure. The fifth failed call in a row opens the circuit breaker: for the next 60 s the same failure comes back at once, without asking the mock (the log says when it opens).
+
+`MOCK_FALLBACK_FAULT` takes the same values and breaks `mock-fallback`: with both mocks broken, a company with no old answer ends in `502 Bad Gateway`.
 
 `MOCK_REQUESTS_FAULT` takes the same values and breaks `mock-requests`, the auxiliary source: the answer stays `200`, and the certificates lose their phones and addresses once nothing cached or stored can stand in for it.
 
@@ -239,7 +242,7 @@ PLUGINS=./plugins/my-source.mjs
 PROVIDERS=mock,my-source
 ```
 
-`PLUGINS` is a comma-separated list. A path starts with `./`, `../` or `/`, points to a file and is relative to the working directory; anything else is a package name, resolved from the `node_modules` of the service. `env` is the environment of the process: with Docker Compose that includes `api/.env`, while a run on the host does not pass the plugin's own variables from that file. The role `fallback` is not supported yet, so a plugin may not use it. `api/plugins/` is ignored by git. The core does not install the dependencies of a plugin. A source gets the same cache, retries, circuit breaker, snapshots, state, metrics and probes as a built-in one. The service does not start if a module cannot be loaded or a source is not as described.
+`PLUGINS` is a comma-separated list. A path starts with `./`, `../` or `/`, points to a file and is relative to the working directory; anything else is a package name, resolved from the `node_modules` of the service. `env` is the environment of the process: with Docker Compose that includes `api/.env`, while a run on the host does not pass the plugin's own variables from that file. A source with the role `fallback` names in `standsInFor` the `primary` source it replaces on failure; the service does not start if that source is not enabled or has another fallback. `api/plugins/` is ignored by git. The core does not install the dependencies of a plugin. A source gets the same cache, retries, circuit breaker, snapshots, state, metrics and probes as a built-in one. The service does not start if a module cannot be loaded or a source is not as described.
 
 ### Write an adapter
 

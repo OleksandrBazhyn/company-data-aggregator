@@ -19,6 +19,19 @@ export function dedupeLicenses<T extends LicenseModule>(
   return [...latest.values()].sort(latestFirst);
 }
 
+/** `added` without the serials which `known` or an earlier one of them has. */
+export function newCertificates<T extends { serial: string }>(
+  added: readonly T[],
+  known: readonly { serial: string }[],
+): T[] {
+  const seen = new Set(known.map((c) => c.serial));
+  return added.filter(({ serial }) => {
+    if (seen.has(serial)) return false;
+    seen.add(serial);
+    return true;
+  });
+}
+
 /** `YYYY-MM-DD` strings sort the same way as the dates they stand for. */
 function latestFirst(a: LicenseModule, b: LicenseModule): number {
   return b.expiresAt.localeCompare(a.expiresAt);

@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import { BadGatewayException, Logger, NotFoundException } from '@nestjs/common';
 import { MetricsService } from '../metrics/metrics.service.js';
+import { FallbackContent } from '../providers/fallback-content.js';
 import { MockProvider } from '../providers/mock.provider.js';
 import type {
   CompanyDataProvider,
@@ -801,5 +802,276 @@ describe('What CompaniesService.lookup records', () => {
     );
 
     expect(records.map((r) => r.data)).toEqual([{ name: 'Демо-компанія' }]);
+  });
+});
+
+describe('CompaniesService.lookup with a fallback', () => {
+  const certificate = (serial: string, status = 'ACTIVE' as const) => ({
+    serial,
+    name: 'Holder',
+    type: 'Key',
+    crypt: 'UNKNOWN' as const,
+    status,
+    endDate: FUTURE,
+  });
+  const spare = (response: ProviderResponse) => {
+    const fetch = jest
+      .fn<CompanyDataProvider['fetch']>()
+      .mockResolvedValue(response);
+    const provider: CompanyDataProvider = {
+      ...fake('spare', response),
+      categories: ['certificates'],
+      role: 'fallback',
+      standsInFor: 'a',
+      fetch,
+    };
+    // Behind the layer which every fallback has.
+    return { provider: new FallbackContent(provider, undefined), fetch };
+  };
+  const listed = found({ certificates: [certificate('1')] });
+
+  it.each<[string, ProviderResponse]>([
+    ['live', found({ name: 'Company' })],
+    [
+      'cached',
+      { ...(found({ name: 'Company' }) as object), cached: true } as never,
+    ],
+    [
+      'stale',
+      {
+        ...(found({ name: 'Company' }) as object),
+        stale: { errorClass: 'transient', reason: 'network' },
+      } as never,
+    ],
+    ['not_found', notFound],
+    ['unknown', unknown],
+    [
+      'our_fault',
+      { status: 'failed', errorClass: 'our_fault', reason: 'auth' },
+    ],
+    [
+      'refused a snapshot by the layers below',
+      { ...failed, noStandIn: true } as ProviderResponse,
+    ],
+  ])('does not ask it when the source is %s', async (_, response) => {
+    const { provider, fetch } = spare(listed);
+
+    await lookup(fake('a', response), provider).catch(() => undefined);
+
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['transient', 'blocked', 'bad_content'] as const)(
+    'gives its list as partial after a %s failure',
+    async (errorClass) => {
+      const { provider } = spare(listed);
+
+      const result = await lookup(
+        fake('a', { status: 'failed', errorClass, reason: 'http' }),
+        provider,
+      );
+
+      expect(result.certificates.map((c) => c.serial)).toEqual(['1']);
+      expect(result.sources).toEqual({
+        a: { status: 'failed', errorClass, error: 'http' },
+        spare: {
+          status: 'found',
+          origin: 'partial',
+          fetchedAt,
+          unavailable: ['name', 'licenses', 'vat'],
+        },
+      });
+    },
+  );
+
+  it('asks it when the consumer refuses the stale answer', async () => {
+    const { provider } = spare(listed);
+    const stale = {
+      ...(found({ name: 'Company' }) as object),
+      stale: { errorClass: 'transient', reason: 'network' },
+    } as ProviderResponse;
+
+    const result = await service([fake('a', stale), provider]).lookup(CODE, {
+      stale: false,
+    });
+
+    expect(result.name).toBeNull();
+    expect(result.sources['spare']).toMatchObject({ origin: 'partial' });
+  });
+
+  it.each([true, false])(
+    'is partial also when cached=%s and nothing is missing',
+    async (cached) => {
+      const { provider } = spare({
+        ...(listed as object),
+        ...(cached && { cached }),
+      } as ProviderResponse);
+
+      const result = await lookup(
+        { ...fake('a', failed), categories: ['certificates'] },
+        provider,
+      );
+
+      expect(result.sources['spare']).toEqual({
+        status: 'found',
+        origin: 'partial',
+        fetchedAt,
+      });
+    },
+  );
+
+  it('does not let a certificate pass for a valid one', async () => {
+    const { provider } = spare(
+      found({
+        certificates: [
+          certificate('1'),
+          { ...certificate('2'), status: 'UNKNOWN', endDate: PAST },
+        ],
+      }),
+    );
+
+    const result = await lookup(fake('a', failed), provider);
+
+    expect(result.certificates.map((c) => c.status)).toEqual([
+      'unknown',
+      'expired',
+    ]);
+  });
+
+  it('gives no certificate twice', async () => {
+    const { provider } = spare(
+      found({
+        certificates: [certificate('1'), certificate('2'), certificate('2')],
+      }),
+    );
+
+    const result = await lookup(
+      fake('a', failed),
+      fake('b', found({ certificates: [certificate('1')] })),
+      provider,
+    );
+
+    expect(result.certificates.map((c) => [c.serial, c.status])).toEqual([
+      ['1', 'active'],
+      ['2', 'unknown'],
+    ]);
+  });
+
+  it.each<[string, ProviderResponse]>([
+    ['not_found', notFound],
+    ['an empty list', found({ certificates: [] })],
+  ])('proves nothing with %s', async (_, response) => {
+    const { provider } = spare(response);
+
+    const work = lookup(fake('a', failed), provider);
+
+    await expect(work).rejects.toMatchObject({
+      sources: {
+        a: { status: 'failed' },
+        spare: { status: 'unknown' },
+      },
+    });
+  });
+
+  it('answers 502 when both fail', async () => {
+    const { provider } = spare(failed);
+
+    await expect(lookup(fake('a', failed), provider)).rejects.toThrow(
+      BadGatewayException,
+    );
+  });
+
+  it('does not ask it when the caller takes no partial data', async () => {
+    const { provider, fetch } = spare(listed);
+
+    await expect(
+      service([fake('a', failed), provider]).lookup(CODE, { fallback: false }),
+    ).rejects.toMatchObject({ sources: { a: { status: 'failed' } } });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('passes a refresh on to it', async () => {
+    const { provider, fetch } = spare(listed);
+
+    await service([fake('a', failed), provider]).lookup(CODE, {
+      refresh: true,
+    });
+
+    expect(fetch).toHaveBeenCalledWith(
+      CODE,
+      expect.objectContaining({ refresh: true }),
+    );
+  });
+
+  it('leaves the requests of the other certificates to them', async () => {
+    const issued = (serial: string) => ({
+      ...certificate(serial),
+      startDate: '2026-01-10',
+    });
+    const request = (adminReg: string, submittedTime: string) => ({
+      person: 'Holder',
+      submittedAt: '2026-01-01',
+      submittedTime,
+      adminReg,
+    });
+    const requests: CompanyDataProvider = {
+      ...fake(
+        'requests',
+        found({
+          certificateRequests: [
+            request('first', '10:00'),
+            request('second', '11:00'),
+          ],
+        }),
+      ),
+      role: 'auxiliary',
+    };
+    const record = jest.fn<(entry: CompanyRecord) => void>();
+    const { provider } = spare(found({ certificates: [issued('1')] }));
+
+    const result = await service(
+      [
+        fake('a', failed),
+        fake('b', found({ certificates: [issued('2')] })),
+        requests,
+        provider,
+      ],
+      record,
+    ).lookup(CODE);
+
+    expect(result.certificates.map((c) => [c.serial, c.adminReg])).toEqual([
+      // As if there were no fallback list.
+      ['2', 'first'],
+      ['1', 'first'],
+    ]);
+    expect(record.mock.calls[0]![0]).toMatchObject({
+      source: 'b',
+      data: { certificates: [{ serial: '2', adminReg: 'first' }] },
+    });
+  });
+
+  it('records nothing of it', async () => {
+    const record = jest.fn<(entry: CompanyRecord) => void>();
+    const { provider } = spare(listed);
+
+    await service(
+      [
+        fake('a', failed),
+        fake('b', found({ certificates: [certificate('3')] })),
+        provider,
+      ],
+      record,
+    ).lookup(CODE);
+
+    expect(record.mock.calls).toEqual([
+      [
+        {
+          code: CODE,
+          source: 'b',
+          fetchedAt,
+          data: { certificates: [certificate('3')] },
+        },
+      ],
+    ]);
   });
 });

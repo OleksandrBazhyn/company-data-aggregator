@@ -26,6 +26,7 @@ export class SingleFlightProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   readonly timeoutMs?: number;
   readonly concurrency?: number;
   /** The call a new request may join, by company code. */
@@ -36,6 +37,7 @@ export class SingleFlightProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.concurrency = provider.concurrency;
     this.timeoutMs = provider.timeoutMs;
   }

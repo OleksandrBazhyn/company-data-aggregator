@@ -348,16 +348,26 @@ describe('a source of a plugin', () => {
     );
   });
 
-  it('may not have the role of a fallback yet', async () => {
-    const create = await load(provider({ role: 'fallback' }));
-
-    await expect(messageOf(create)).resolves.toMatch(
-      /"registry".*"p".*fallback.*not supported/,
+  it('may be a fallback which says what it stands in for', async () => {
+    const create = await load(
+      provider({ role: 'fallback', standsInFor: 'mock' }),
     );
+
+    expect(create()).toMatchObject({ role: 'fallback', standsInFor: 'mock' });
   });
 });
 
 describe('checkProvider', () => {
+  it.each([
+    ['a fallback without a target', { role: 'fallback' }],
+    ['a target which is no name', { role: 'fallback', standsInFor: 'No name' }],
+    ['a target without the role', { standsInFor: 'mock' }],
+  ])('rejects %s', (_, changes) => {
+    expect(() => checkProvider('registry', provider(changes))).toThrow(
+      /standsInFor/,
+    );
+  });
+
   it('accepts a provider, also one of a class', () => {
     class Source {
       readonly categories = [];
@@ -369,6 +379,9 @@ describe('checkProvider', () => {
       }
       get role() {
         return 'fallback';
+      }
+      get standsInFor() {
+        return 'mock';
       }
       fetch() {
         return Promise.resolve({ status: 'unknown' });
