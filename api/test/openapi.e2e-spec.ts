@@ -45,6 +45,7 @@ interface Document {
 const FULL: CompanyLookup = {
   edrpou: '12345678',
   name: 'Invented LLC',
+  supportPartner: 'Demo-support',
   vat: {
     isPayer: true,
     vatNumber: '000000000000',
@@ -98,6 +99,7 @@ const FULL: CompanyLookup = {
 const BARE: CompanyLookup = {
   edrpou: '12345678',
   name: null,
+  supportPartner: null,
   vat: null,
   licenses: [],
   modules: [],

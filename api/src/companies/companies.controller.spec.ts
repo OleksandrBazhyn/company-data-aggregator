@@ -26,6 +26,7 @@ describe('CompaniesController', () => {
   const company: CompanyLookup = {
     edrpou: '12345678',
     name: 'Демо-компанія',
+    supportPartner: null,
     vat: null,
     licenses: [],
     modules: [],

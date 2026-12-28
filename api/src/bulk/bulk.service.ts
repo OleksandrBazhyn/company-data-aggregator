@@ -42,6 +42,7 @@ export interface BulkSummary {
   nearestExpiry: string | null;
   modules: CompanyLookup['modules'];
   dealers: string[];
+  supportPartner: string | null;
 }
 
 export interface BulkProblem {
@@ -60,7 +61,7 @@ export interface BulkResult {
   summary?: BulkSummary;
   /**
    * Given when `failed`; when `ok`, only for auxiliary sources, without which
-   * the contacts of certificates may be incomplete.
+   * the contacts of certificates or the support partner may be missing or old.
    */
   problems?: BulkProblem[];
 }
@@ -243,7 +244,7 @@ export class BulkService implements OnModuleDestroy {
     try {
       const company = await this.companies.lookup(code, { fallback: false });
       const problems = problemsOf(company.sources);
-      // An auxiliary source only adds contacts, which the row does not show.
+      // An auxiliary source only adds details, so the row is still of use.
       if (problems.some(({ source }) => !this.auxiliary.has(source!))) {
         return { code, outcome: 'failed', problems };
       }
@@ -327,5 +328,12 @@ function summarize(company: CompanyLookup): BulkSummary {
     nearestExpiry,
     modules: company.modules,
     dealers: [...new Set(company.licenses.flatMap((l) => l.dealerName ?? []))],
+    // Old data are not shown as the value here (FR-7).
+    supportPartner: Object.values(company.sources).some(
+      ({ origin, unavailable }) =>
+        origin === 'stale' && unavailable?.includes('supportPartner'),
+    )
+      ? null
+      : company.supportPartner,
   };
 }

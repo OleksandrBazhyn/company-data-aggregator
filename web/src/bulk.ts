@@ -30,6 +30,7 @@ export interface BulkSummary {
   nearestExpiry: string | null;
   modules: (Module & { status: string })[];
   dealers: string[];
+  supportPartner?: string | null;
 }
 
 export interface BulkProblem {
@@ -76,6 +77,7 @@ const summary = object({
   nearestExpiry: optional(text),
   modules: list(object({ name: text, expiresAt: text, status: text })),
   dealers: list(text),
+  supportPartner: optional(text),
 });
 
 const problems = optional(

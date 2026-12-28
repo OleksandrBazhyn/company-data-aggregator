@@ -852,3 +852,43 @@ test('shows nothing of one user to another', async () => {
   expect(page()).not.toContain('12345678');
   expect(codes().value).toBe('');
 });
+
+const partnerProblem = {
+  source: 'partner',
+  problem: 'unknown',
+  unavailable: ['supportPartner'],
+};
+
+test('shows the support partner of a company', async () => {
+  await openWith(
+    progress([
+      ok('12345678', { summary: summary({ supportPartner: 'Demo-support' }) }),
+    ]),
+  );
+
+  expect(screen.getByRole('columnheader', { name: 'Супровід' })).toBeDefined();
+  expect(rowTexts()[0]).toContain('Demo-support');
+});
+
+test('says what of a found company may be missing', async () => {
+  await openWith(
+    progress([
+      ok('12345678', { problems: [partnerProblem] }),
+      ok('87654321', {
+        problems: [{ source: 'requests', problem: 'failed' }],
+      }),
+      ok('00012345', {
+        summary: summary({ supportPartner: 'Demo-support' }),
+        problems: [partnerProblem],
+      }),
+    ]),
+  );
+
+  const [unknown, contacts, shown] = rowTexts();
+  expect(unknown).toContain('Партнер супроводу невідомий');
+  expect(unknown).not.toContain('Контакти');
+  expect(contacts).toContain('Контакти можуть бути неповними');
+  expect(contacts).not.toContain('Партнер супроводу');
+  expect(shown).not.toContain('невідомий:');
+  expect(shown).not.toContain('Контакти');
+});

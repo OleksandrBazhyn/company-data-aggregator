@@ -10,6 +10,8 @@ export interface ProviderResult {
   /** Only fill in certificates; never given to the consumer. */
   certificateRequests?: CertificateRequest[];
   vat?: VatInfo;
+  /** Who supports the company. Absent does not mean that nobody does. */
+  supportPartner?: string;
 }
 
 export type DataCategory = keyof ProviderResult;
@@ -44,6 +46,17 @@ export interface ProviderFailure {
  * other sources, `fallback` stands in when a primary source fails.
  */
 export type ProviderRole = 'primary' | 'auxiliary' | 'fallback';
+
+/**
+ * A source asked who supports a company only once the reporting module of the
+ * company has changed (D-15). Its empty answer proves nothing.
+ */
+export function isSupportSource({
+  role,
+  categories,
+}: Pick<CompanyDataProvider, 'role' | 'categories'>): boolean {
+  return role === 'auxiliary' && categories.includes('supportPartner');
+}
 
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 5000;
 

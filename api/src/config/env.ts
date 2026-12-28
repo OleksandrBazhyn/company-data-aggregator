@@ -7,6 +7,7 @@ import {
 } from '../alerts/source-state.js';
 import { isCompanyCode } from '../domain/code.js';
 import { DEFAULT_ENRICHMENT_MAX_AGE_DAYS } from '../domain/enrich.js';
+import { DEFAULT_REPORTING_MODULES } from '../domain/support.js';
 import { MOCK_FAULTS } from '../providers/mock.provider.js';
 import { DEFAULT_PROBE_INTERVAL_MIN } from '../providers/probes.js';
 import {
@@ -116,7 +117,7 @@ const variables = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   // Comma-separated names of the enabled data providers.
-  PROVIDERS: list('mock,mock-requests,mock-fallback').pipe(
+  PROVIDERS: list('mock,mock-requests,mock-fallback,mock-partner').pipe(
     z.array(z.string()).min(1, 'must name at least one provider'),
   ),
   // Modules with more sources, loaded at startup: paths or package names.
@@ -163,6 +164,14 @@ const variables = z.object({
     .min(1)
     .max(365)
     .default(DEFAULT_ENRICHMENT_MAX_AGE_DAYS),
+  // Names of the license modules about reporting: the support partner is asked
+  // again only after one of them changes (D-15).
+  REPORTING_MODULES: z.preprocess(
+    (value) => value || undefined,
+    list(DEFAULT_REPORTING_MODULES.join(',')).pipe(
+      z.array(z.string()).min(1, 'must name at least one module'),
+    ),
+  ),
   // Signs the access tokens; without it every protected request gets 401.
   JWT_SECRET: optional(z.string().min(32, 'must be at least 32 characters')),
   // Google sign-in: the OAuth client of the web app and the only domain whose
@@ -240,6 +249,7 @@ const variables = z.object({
   MOCK_FAULT: z.enum(MOCK_FAULTS).default('none'),
   MOCK_REQUESTS_FAULT: z.enum(MOCK_FAULTS).default('none'),
   MOCK_FALLBACK_FAULT: z.enum(MOCK_FAULTS).default('none'),
+  MOCK_PARTNER_FAULT: z.enum(MOCK_FAULTS).default('none'),
 });
 
 const envSchema = variables

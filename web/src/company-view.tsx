@@ -55,23 +55,31 @@ function problem({ status, origin }: SourceState): string | undefined {
 }
 
 /**
- * The API does not say what a failed source would have given, so any of them
- * puts every category in doubt.
+ * A source which does not say what it is without puts every category in doubt:
+ * the API does not tell what a failed one would have given.
  */
 function doubtful({ sources }: Company, category: Category): boolean {
   return Object.values(sources).some(
     (state) =>
       problem(state) !== undefined &&
-      (state.origin !== 'partial' ||
-        (state.unavailable?.includes(category) ?? true)),
+      (state.unavailable?.includes(category) ?? true),
+  );
+}
+
+/** Not knowing the support partner is nothing to warn about: the page says it. */
+function partnerUnknown({ status, unavailable }: SourceState): boolean {
+  return (
+    status === 'unknown' &&
+    unavailable?.length === 1 &&
+    unavailable[0] === 'supportPartner'
   );
 }
 
 function explanation({ unavailable, error, errorClass }: SourceState): string {
-  if (unavailable?.length) {
-    return `Немає: ${unavailable.map((c) => CATEGORY[c] ?? c).join(', ')}`;
-  }
-  return error || errorClass ? sourceReason(error, errorClass) : '';
+  if (error || errorClass) return sourceReason(error, errorClass);
+  return unavailable?.length
+    ? `Немає: ${unavailable.map((c) => CATEGORY[c] ?? c).join(', ')}`
+    : '';
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -144,7 +152,7 @@ export function CompanyView({ company }: { company: Company }) {
   const { vat, licenses, modules, certificates } = company;
   const sources = Object.entries(company.sources);
   const problems = sources.flatMap(([name, state]) => {
-    const found = problem(state);
+    const found = partnerUnknown(state) ? undefined : problem(state);
     return found ? [`${name}: ${found}`] : [];
   });
 
@@ -171,6 +179,10 @@ export function CompanyView({ company }: { company: Company }) {
       <p>
         Код: <span>{company.edrpou}</span>
       </p>
+      <p>Партнер супроводу: {company.supportPartner || 'невідомо'}</p>
+      {company.supportPartner && doubtful(company, 'supportPartner') && (
+        <Doubt what="Дані про партнера" />
+      )}
 
       <Section title="Джерела">
         <Table

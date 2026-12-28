@@ -173,6 +173,17 @@ export class MockRequestsProvider extends MockSource {
   }
 }
 
+/** Who supports the company, which is not who sold its licenses. */
+export class MockPartnerProvider extends MockSource {
+  readonly name = 'mock-partner';
+  readonly categories: readonly DataCategory[] = ['supportPartner'];
+  readonly role = 'auxiliary';
+
+  protected data(): ProviderResult {
+    return { supportPartner: 'Demo-support' };
+  }
+}
+
 /**
  * The certificates of `MockProvider` as another source knows them: without the
  * media and without telling which are revoked.

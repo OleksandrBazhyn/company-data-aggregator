@@ -4,8 +4,10 @@ import { enrichCertificates } from '../domain/enrich.js';
 import { certificateStatus } from '../domain/status.js';
 import {
   MockFallbackProvider,
+  MockPartnerProvider,
   MockProvider,
   MockRequestsProvider,
+  type MockFault,
 } from './mock.provider.js';
 import type {
   CompanyDataProvider,
@@ -207,6 +209,30 @@ describe('MockProvider', () => {
         expect(jest.getTimerCount()).toBe(0);
       });
     });
+  });
+});
+
+describe('MockPartnerProvider', () => {
+  const partner = (fault?: MockFault) =>
+    new MockPartnerProvider({ now: () => NOW, delayMs: 0, fault });
+
+  it('is an auxiliary source of the support partner only', async () => {
+    expect(partner()).toMatchObject({
+      name: 'mock-partner',
+      role: 'auxiliary',
+      categories: ['supportPartner'],
+    });
+    await expect(partner().fetch('12345678')).resolves.toEqual({
+      status: 'found',
+      fetchedAt: NOW.toISOString(),
+      data: { supportPartner: 'Demo-support' },
+    });
+  });
+
+  it('can be broken on its own', async () => {
+    await expect(partner('forbidden').fetch('12345678')).resolves.toMatchObject(
+      { status: 'failed', errorClass: 'blocked' },
+    );
   });
 });
 

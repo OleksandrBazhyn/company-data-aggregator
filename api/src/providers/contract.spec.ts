@@ -4,7 +4,11 @@ import {
   providerContract,
 } from './contract.js';
 import { httpFailure } from './http-failure.js';
-import { MockProvider, MockRequestsProvider } from './mock.provider.js';
+import {
+  MockPartnerProvider,
+  MockProvider,
+  MockRequestsProvider,
+} from './mock.provider.js';
 import type {
   CompanyDataProvider,
   FetchOptions,
@@ -18,6 +22,7 @@ const AT = '2026-01-15T10:00:00.000Z';
 describe.each([
   ['mock', MockProvider],
   ['mock-requests', MockRequestsProvider],
+  ['mock-partner', MockPartnerProvider],
 ] as const)('contract of %s', (name, Mock) => {
   const mock =
     (fault?: 'server_error' | 'forbidden' | 'empty' | 'expired_session') =>
@@ -204,6 +209,28 @@ describe('providerContract', () => {
 
   it('fails a scenario which is neither given nor explained', async () => {
     await expect(run('blocked', undefined as never)).rejects.toThrow('blocked');
+  });
+
+  it('takes a source of the support partner', async () => {
+    const partner = gives(
+      {
+        status: 'found',
+        fetchedAt: AT,
+        data: { supportPartner: 'Fixture-partner' },
+      },
+      { role: 'auxiliary', categories: ['supportPartner'] },
+    );
+
+    await expect(run('found', partner)).resolves.toBeUndefined();
+  });
+
+  it('rejects an auxiliary source of the partner and of something else', async () => {
+    const mixed = gives(GOOD, {
+      role: 'auxiliary',
+      categories: ['supportPartner', 'certificateRequests'],
+    });
+
+    await expect(run('found', mixed)).rejects.toThrow('categories');
   });
 
   it('takes a fallback', async () => {

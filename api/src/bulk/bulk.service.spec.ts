@@ -30,6 +30,7 @@ const company = (
 ): CompanyLookup => ({
   edrpou: code,
   name: 'Invented LLC',
+  supportPartner: 'Demo-support',
   vat: { isPayer: true },
   licenses: [],
   modules: [],
@@ -145,9 +146,38 @@ describe('BulkService', () => {
               { name: 'base', expiresAt: '2030-01-01', status: 'active' },
             ],
             dealers: ['A', 'B'],
+            supportPartner: 'Demo-support',
           },
         },
       ],
+    });
+  });
+
+  it('shows no stale support partner', async () => {
+    bulk = serviceOver({ lookup } as unknown as CompaniesService, [
+      { name: 'partner', role: 'auxiliary' } as CompanyDataProvider,
+    ]);
+    lookup.mockImplementation((code) =>
+      Promise.resolve(
+        company(code, {
+          sources: {
+            partner: {
+              status: 'found',
+              origin: 'stale',
+              fetchedAt: AT,
+              unavailable: ['supportPartner'],
+            },
+          },
+        }),
+      ),
+    );
+
+    const { id } = bulk.create('anna', codes(1));
+    await settle();
+
+    expect(bulk.get('anna', id).results[0]).toMatchObject({
+      outcome: 'ok',
+      summary: { supportPartner: null },
     });
   });
 

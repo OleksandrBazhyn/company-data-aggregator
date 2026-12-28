@@ -26,6 +26,7 @@ describe('Bulk search (e2e)', () => {
   const company = (code: string): CompanyLookup => ({
     edrpou: code,
     name: null,
+    supportPartner: null,
     vat: null,
     licenses: [],
     modules: [],

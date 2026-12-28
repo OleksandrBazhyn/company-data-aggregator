@@ -33,6 +33,7 @@ export const DATA_CATEGORIES = members<DataCategory>({
   certificates: true,
   certificateRequests: true,
   vat: true,
+  supportPartner: true,
 });
 
 export const ERROR_CLASSES = members<ProviderErrorClass>({
@@ -190,7 +191,9 @@ export class SourceStateDto {
       type: 'string',
       enum: DATA_CATEGORIES,
     },
-    description: 'What a `partial` answer is without',
+    description:
+      'What a `partial` answer is without. Of a source which gives only the ' +
+      'support partner, `supportPartner` whenever it gave no fresh one',
   })
   unavailable?: readonly DataCategory[];
 
@@ -213,6 +216,13 @@ export class CompanyLookupDto {
 
   @ApiProperty({ type: String, nullable: true })
   name: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: '`null` when not known, which does not mean that nobody does',
+  })
+  supportPartner: string | null;
 
   @ApiProperty({ type: VatInfoDto, nullable: true })
   vat: VatInfoDto | null;

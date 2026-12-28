@@ -19,6 +19,11 @@ export const DEFAULT_REQUEST_DEADLINE_MS = 10_000;
 /** What a source with a fallback leaves of the deadline, at most half of it. */
 export const FALLBACK_RESERVE_MS = 2000;
 
+/** What is kept of a deadline for a call which waits for another one. */
+export function reserveOf(deadlineMs: number): number {
+  return Math.min(FALLBACK_RESERVE_MS, Math.floor(deadlineMs / 2));
+}
+
 /** Lets the outer deadline fire after this one has answered. */
 const DEADLINE_SLACK_MS = 500;
 
@@ -38,6 +43,8 @@ export interface StandIn {
 
 /** A source whose earlier answers can be had without a call to it. */
 export interface Remembering extends CompanyDataProvider {
+  /** The deadline of a request which its calls are held to. */
+  readonly deadlineMs?: number;
   /** The cached answer, if it is fresh. */
   peek(code: string): ProviderResponse | undefined;
   /** The stored answer, of any age. */
@@ -67,7 +74,7 @@ export class DeadlineProvider implements Remembering {
     private readonly provider: CompanyDataProvider &
       Partial<Pick<Remembering, 'peek'>>,
     private readonly snapshots: StandIn,
-    private readonly deadlineMs: number,
+    readonly deadlineMs: number,
   ) {
     this.name = provider.name;
     this.categories = provider.categories;

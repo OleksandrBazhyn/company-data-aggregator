@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
+import { REPORTING_MODULES } from '../domain/support.js';
 import {
   CompaniesService,
   ENRICHMENT_MAX_AGE_MS,
@@ -22,6 +23,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) =>
         config.get('ENRICHMENT_MAX_AGE_DAYS', { infer: true }) * DAY_MS,
+    },
+    {
+      provide: REPORTING_MODULES,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) =>
+        config.get('REPORTING_MODULES', { infer: true }),
     },
     {
       provide: CompanyRecorder,
