@@ -18,10 +18,7 @@ export const DEMO_NAME = 'Демо-користувач';
 export const isDemoEmail = (email: string) =>
   email.toLowerCase().endsWith(DEMO_EMAIL_DOMAIN);
 
-/** Every sign-in writes a user, so far fewer than other requests. */
-export const DEMO_RATE_LIMIT = { limit: 10, windowSec: 60 * 60 };
-
-/** Over all addresses, as one visitor may have many. */
+/** Every sign-in writes a user; over all addresses, not by each (D-53). */
 export const DEMO_SIGN_INS_PER_HOUR = 100;
 
 const HOUR_MS = 60 * 60 * 1000;

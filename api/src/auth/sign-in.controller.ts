@@ -25,10 +25,9 @@ import { ApiCommonErrors, ApiErrors } from '../http/error.dto.js';
 import type { AuthUser } from './access-token.js';
 import { CSRF_HEADER, CsrfHeaderGuard } from './csrf-header.guard.js';
 import { maxBulkCodes } from '../bulk/bulk-codes.pipe.js';
-import { DEMO_RATE_LIMIT, DemoCapGuard, DemoGuard } from './demo.js';
+import { DemoCapGuard, DemoGuard } from './demo.js';
 import { IdTokenPipe } from './id-token.pipe.js';
 import { Public } from './public.decorator.js';
-import { RateLimitBucket } from './rate-limit-bucket.decorator.js';
 import {
   REFRESH_COOKIE,
   REFRESH_COOKIE_OPTIONS,
@@ -90,7 +89,6 @@ export class SignInController {
   @Public()
   @Post('demo')
   @HttpCode(200)
-  @RateLimitBucket('demo', DEMO_RATE_LIMIT)
   // Above, so that it runs last: a refused request uses up none of the cap.
   @UseGuards(DemoCapGuard)
   @CookieRoute()

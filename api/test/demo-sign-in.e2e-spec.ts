@@ -324,19 +324,10 @@ describe('demo sign-in (e2e)', () => {
     expect(await prisma.user.count()).toBe(before);
   });
 
-  it('makes only a few users for one address in an hour', async () => {
+  // Behind the hosting of the demo all visitors have nearly one address (D-53).
+  it('does not count the visitors of one address apart from all', async () => {
     await start();
     const from = address();
-    for (let i = 0; i < 10; i += 1) await signIn(undefined, from);
-
-    const refused = await http()
-      .post('/auth/demo')
-      .set('X-Requested-With', 'e2e')
-      .set('X-Forwarded-For', from)
-      .expect(429);
-
-    expect(refused.headers['retry-after']).toBe('3600');
-    // The other routes have their own count.
-    await http().get('/auth/methods').set('X-Forwarded-For', from).expect(200);
+    for (let i = 0; i < 11; i += 1) await signIn(undefined, from);
   });
 });

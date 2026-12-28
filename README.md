@@ -46,7 +46,9 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | A list of up to 500 codes is looked up as a job with progress, at most two lookups at a time over all jobs; a company with old or incomplete data counts as failed, unless only an auxiliary source is at fault | [`bulk.service.spec.ts`](api/src/bulk/bulk.service.spec.ts), [`bulk.e2e-spec.ts`](api/test/bulk.e2e-spec.ts), [bulk search](#bulk-search) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles, public demo. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles. The order of work is in the [plan](docs/plan.md).
+
+**[Live demo](#public-demo)** on made-up data.
 
 ## Run locally
 
@@ -186,6 +188,8 @@ There is no Redis. One instance serves a small team, so a shared cache would add
 
 ## Public demo
 
+Live, on made-up data: <https://company-aggregator-demo.onrender.com> («Увійти в демо без реєстрації», then search any 8 digits, e.g. `12345678`), API docs: <https://company-aggregator-demo-api.onrender.com/docs>. A free service sleeps when idle, so the first request may take a minute.
+
 `AUTH_DEMO_LOGIN=true` is for a deployment which anybody may try. It has nothing real to show: the service does not start with it unless every source in `PROVIDERS` is a built-in mock, `PLUGINS` is empty and `AUTH_DISABLED` is off.
 
 **A demo shares nothing with production**: give it a database, `JWT_SECRET` and `METRICS_TOKEN` of its own, and leave `ALERT_WEBHOOK_URL` and `HEARTBEAT_URL` empty or point them elsewhere. The check at startup sees none of this.
@@ -193,8 +197,8 @@ There is no Redis. One instance serves a small team, so a shared cache would add
 - `POST /auth/demo` (with `X-Requested-With`, like the other sign-in routes) makes a new user with the role `USER` and answers like the sign-in with Google, cookie included. Nobody sees the bulk jobs of another visitor. Without the setting the route is `404`.
 - The user has an address in `@demo.invalid`, which no Google account can have. Users older than 30 days, the longest a session lasts, are removed at the next demo sign-in. With the setting off again they are refused and their sessions end.
 - Access tokens of a demo are signed with a key derived from `JWT_SECRET`, so a deployment which is not a demo does not take them, also with the same secret.
-- All addresses together may sign in 100 times an hour (counted in memory), and a bulk search takes 50 codes, not 500.
-- One address may sign in 10 times an hour. Behind a proxy set `TRUST_PROXY` (and `REAL_IP_FROM` for `web`), or all visitors share those 10.
+- All visitors together may sign in 100 times an hour (counted in memory; there is no limit of its own per address), and a bulk search takes 50 codes, not 500.
+- The general limit per address still applies. Behind a proxy set `TRUST_PROXY` (and `REAL_IP_FROM` for `web`), or all visitors share it.
 - The sign-in page gets a demo button and a warning not to enter real codes; no Google client is needed.
 - The API docs are served also in production: `/docs` on the api, `/api/docs` through `web`.
 

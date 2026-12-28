@@ -21,6 +21,9 @@ services:
         generateValue: true
       - key: TRUST_PROXY
         value: "1"
+      # The visitors of the site come as nearly one address (D-53).
+      - key: RATE_LIMIT
+        value: "1200"
 
   - type: web
     runtime: static
