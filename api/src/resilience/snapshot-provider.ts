@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { MemoryStore } from './memory-store.js';
 import {
   type CompanyDataProvider,
   type DataCategory,
@@ -15,6 +16,9 @@ export const SNAPSHOT_READ_TIMEOUT_MS = 4500;
 
 /** Part of the read time: after it the snapshot is read despite the write. */
 export const SNAPSHOT_WRITE_WAIT_MS = 1000;
+
+/** How long a lookup waits to learn whether it needs a call at all (D-15). */
+export const RECALL_TIMEOUT_MS = 1000;
 
 /** How many failed or unfinished deletes are remembered. */
 export const MAX_FORGOTTEN = 10_000;
@@ -44,6 +48,15 @@ export function mayStandIn({
   noStandIn,
 }: ProviderFailure): boolean {
   return errorClass !== 'our_fault' && !noStandIn;
+}
+
+/** A stored answer given to a caller which may then spare the source a call. */
+export interface Recalled extends Snapshot {
+  /**
+   * `false` once the source has refused our access or said that it has no such
+   * company, so that nothing may be given in its place any more.
+   */
+  stands(): boolean;
 }
 
 /** A snapshot read ahead of the moment it may be needed. */
@@ -85,6 +98,11 @@ export class SnapshotProvider implements CompanyDataProvider {
    */
   private readonly forgotten = new Map<string, number>();
   private calls = 0;
+  /** Recalled snapshots, kept while the source would count as fresh (D-19). */
+  private readonly recalled: MemoryStore<Snapshot>;
+  /** The number of the latest absence of a company, in the order of learning. */
+  private readonly absentAt = new Map<string, number>();
+  private absences = 0;
   /**
    * Whether the source rejected our key or login in its latest answer that
    * tells, and the call that got it. An answer may arrive after every client has
@@ -97,6 +115,7 @@ export class SnapshotProvider implements CompanyDataProvider {
     private readonly store: SnapshotStore,
     private readonly now: () => Date = () => new Date(),
   ) {
+    this.recalled = new MemoryStore({ now });
     this.name = provider.name;
     this.categories = provider.categories;
     this.ttl = provider.ttl;
@@ -163,6 +182,41 @@ export class SnapshotProvider implements CompanyDataProvider {
     };
   }
 
+  /**
+   * The stored answer, of any age: none if the database is slow or broken, or if
+   * the source has since taken it back. Read once while the source is fresh.
+   */
+  async recall(code: string, timeoutMs: number): Promise<Recalled | undefined> {
+    const since = this.absences;
+    const stands = () =>
+      !this.access.refused && (this.absentAt.get(code) ?? 0) <= since;
+    if (!stands()) return undefined;
+
+    const kept = this.recalled.get(code);
+    if (kept) return { ...kept, stands };
+
+    const state = this.acquire(code);
+    const { written } = state;
+    try {
+      const snapshot = await within(
+        timeoutMs,
+        this.load(code, state),
+        readTimedOut,
+      );
+      if (!snapshot || !stands()) return undefined;
+      // Not while a newer answer is on its way into the store.
+      if (!state.writing && state.written === written) {
+        this.recalled.set(code, snapshot, this.ttl.freshSec * 1000);
+      }
+      return { ...snapshot, stands };
+    } catch (error) {
+      this.report('read', error);
+      return undefined;
+    } finally {
+      this.release(code, state);
+    }
+  }
+
   /** The call to the source; never rejects. */
   private async ask(
     code: string,
@@ -221,8 +275,10 @@ export class SnapshotProvider implements CompanyDataProvider {
     if (call < state.written) return;
 
     state.written = call;
+    this.recalled.delete(code);
     if (response.status === 'not_found') {
       state.absences += 1;
+      this.noteAbsence(code);
       this.forget(code, call);
     }
     this.enqueue(code, state, { call, run });
@@ -233,6 +289,14 @@ export class SnapshotProvider implements CompanyDataProvider {
     this.forgotten.set(code, call);
     if (this.forgotten.size > MAX_FORGOTTEN) {
       this.forgotten.delete(this.forgotten.keys().next().value!);
+    }
+  }
+
+  private noteAbsence(code: string): void {
+    this.absentAt.delete(code);
+    this.absentAt.set(code, ++this.absences);
+    if (this.absentAt.size > MAX_FORGOTTEN) {
+      this.absentAt.delete(this.absentAt.keys().next().value!);
     }
   }
 
@@ -294,9 +358,7 @@ export class SnapshotProvider implements CompanyDataProvider {
       snapshot = await within(
         SNAPSHOT_READ_TIMEOUT_MS,
         this.load(code, state),
-        () => {
-          throw Object.assign(new Error(), { name: 'SnapshotReadTimeout' });
-        },
+        readTimedOut,
       );
     } catch (error) {
       this.report('read', error);
@@ -352,6 +414,10 @@ export class SnapshotProvider implements CompanyDataProvider {
       `Snapshot ${operation} failed for "${this.name}": ${code ?? name}`,
     );
   }
+}
+
+function readTimedOut(): never {
+  throw Object.assign(new Error(), { name: 'SnapshotReadTimeout' });
 }
 
 /** The result of `work`, or of `expire` if `work` takes longer than `ms`. */

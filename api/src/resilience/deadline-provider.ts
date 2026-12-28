@@ -9,6 +9,8 @@ import type {
 } from '../providers/provider.interface.js';
 import {
   type PreparedSnapshot,
+  type Recalled,
+  RECALL_TIMEOUT_MS,
   SNAPSHOT_READ_TIMEOUT_MS,
 } from './snapshot-provider.js';
 
@@ -31,6 +33,15 @@ export interface DeadlineFetchOptions extends FetchOptions {
 /** What may answer for a source that has not (the snapshot layer). */
 export interface StandIn {
   standIn(code: string, failure: ProviderFailure): PreparedSnapshot;
+  recall(code: string, timeoutMs: number): Promise<Recalled | undefined>;
+}
+
+/** A source whose earlier answers can be had without a call to it. */
+export interface Remembering extends CompanyDataProvider {
+  /** The cached answer, if it is fresh. */
+  peek(code: string): ProviderResponse | undefined;
+  /** The stored answer, of any age. */
+  recall(code: string): Promise<Recalled | undefined>;
 }
 
 /**
@@ -42,7 +53,7 @@ export interface StandIn {
  * database (D-19) neither delays the response nor shortens the wait for the
  * source. A read not over by the deadline is left out.
  */
-export class DeadlineProvider implements CompanyDataProvider {
+export class DeadlineProvider implements Remembering {
   readonly name: string;
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
@@ -53,7 +64,8 @@ export class DeadlineProvider implements CompanyDataProvider {
   private readonly logger = new Logger(DeadlineProvider.name);
 
   constructor(
-    private readonly provider: CompanyDataProvider,
+    private readonly provider: CompanyDataProvider &
+      Partial<Pick<Remembering, 'peek'>>,
     private readonly snapshots: StandIn,
     private readonly deadlineMs: number,
   ) {
@@ -64,6 +76,16 @@ export class DeadlineProvider implements CompanyDataProvider {
     this.standsInFor = provider.standsInFor;
     this.concurrency = provider.concurrency;
     this.timeoutMs = deadlineMs + DEADLINE_SLACK_MS;
+  }
+
+  peek(code: string): ProviderResponse | undefined {
+    return this.provider.peek?.(code);
+  }
+
+  recall(code: string): Promise<Recalled | undefined> {
+    // Time must be left for the call, should the answer not do.
+    const half = Math.floor(this.deadlineMs / 2);
+    return this.snapshots.recall(code, Math.min(RECALL_TIMEOUT_MS, half));
   }
 
   async fetch(

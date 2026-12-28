@@ -28,6 +28,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | The events are posted to a webhook, signed, and retried with growing pauses for up to a day; a source which stays `down` is announced again every hour; two senders do not post one event twice; the database is not polled | [`outbox-sender.spec.ts`](api/src/alerts/outbox-sender.spec.ts), [`webhook.e2e-spec.ts`](api/test/webhook.e2e-spec.ts), [contract](docs/alerts-contract.md), [receive the alerts](#receive-the-alerts) |
 | A fallback source is asked only when the source it stands in for has failed and no old answer may be given. Its list is marked `partial`, no certificate of it is called valid, and it is neither stored nor repeated as `stale` | [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`fallback.e2e-spec.ts`](api/test/fallback.e2e-spec.ts), [break a source](#break-a-source) |
 | An auxiliary source only adds contacts to certificates: its requests are never returned, it has no say in 404 or 502, and when it fails the answer comes without them. A slow one still holds the answer, up to the deadline of the request | [`enrich.spec.ts`](api/src/domain/enrich.spec.ts), [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`auxiliary.e2e-spec.ts`](api/test/auxiliary.e2e-spec.ts) |
+| An auxiliary source is not asked about certificates it has already answered about: its stored answer, up to 30 days old (`ENRICHMENT_MAX_AGE_DAYS`), is used while every listed certificate was issued before it, also after a restart. The statuses still come from the list, and `?refresh=true` asks anyway. When a call is needed and fails, the stored answer of that age stands in, marked `stale` | [`companies.service.spec.ts`](api/src/companies/companies.service.spec.ts), [`auxiliary.e2e-spec.ts`](api/test/auxiliary.e2e-spec.ts) |
 | With `PROBE_CODE` set, every source is asked for that company every hour (a setting), past the cache; "not found" or an empty answer makes it `degraded`, and a source can recover without traffic | [`probes.spec.ts`](api/src/providers/probes.spec.ts), [`providers.module.spec.ts`](api/src/providers/providers.module.spec.ts), [probes and heartbeat](#probes-and-heartbeat) |
 | With `HEARTBEAT_URL` set, it is called once a minute, but not while the database does not answer or the alert sender cannot work | [`heartbeat.spec.ts`](api/src/alerts/heartbeat.spec.ts), [`database-status.e2e-spec.ts`](api/test/database-status.e2e-spec.ts), [contract](docs/alerts-contract.md) |
 | A source with a login (`mock-requests`, with a made-up one) signs in once for all requests and once more when the session expires; after a failed login it is not tried for 60 s, and at most 50 logins a day are made unless the adapter says otherwise | [`session-manager.spec.ts`](api/src/providers/session-manager.spec.ts), [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts) |
@@ -120,7 +121,7 @@ The mock takes 200–500 ms to answer. Ask for the same company twice and the se
 | `origin`  | The data of the source                                                              |
 | --------- | ----------------------------------------------------------------------------------- |
 | `live`    | was just given by it                                                                |
-| `cache`   | is its earlier answer, still fresh                                                  |
+| `cache`   | is its earlier answer, still good enough; of an auxiliary source it may be days old |
 | `stale`   | is its earlier answer, because it failed now; `errorClass` and `error` say how      |
 | `partial` | is incomplete, with the missing categories in `unavailable`; a fallback's always is |
 
@@ -147,7 +148,7 @@ A company `mock` has answered for in the last 24 hours comes back as `200` with 
 
 `MOCK_FALLBACK_FAULT` takes the same values and breaks `mock-fallback`: with both mocks broken, a company with no old answer ends in `502 Bad Gateway`.
 
-`MOCK_REQUESTS_FAULT` takes the same values and breaks `mock-requests`, the auxiliary source: the answer stays `200`, and the certificates lose their phones and addresses once nothing cached or stored can stand in for it.
+`MOCK_REQUESTS_FAULT` takes the same values and breaks `mock-requests`, the auxiliary source: the answer stays `200`, and the certificates lose their phones and addresses once nothing cached or stored can stand in for it. A company whose certificates it has already answered about is not sent to it: add `?refresh=true`.
 
 `source_state` in `/metrics` follows: `forbidden` makes the source `auth_failed` at the first call, `empty` and `expired_session` make it `degraded`, and the open breaker makes it `down` unless it is `auth_failed`. With `MOCK_FAULT` back to `none`, it is `healthy` again after three successful calls in a row, at the earliest 5 minutes after its last failure (`RECOVERY_QUIET_SEC`), also over a restart. Only calls that reach the source count: ask for three different codes, or add `?refresh=true`, as an answer from the cache proves nothing.
 

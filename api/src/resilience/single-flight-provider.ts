@@ -42,12 +42,17 @@ export class SingleFlightProvider implements CompanyDataProvider {
     this.timeoutMs = provider.timeoutMs;
   }
 
+  /** The fresh answer, if there is one, without a call to the source. */
+  peek(code: string): ProviderResponse | undefined {
+    return this.provider.peek?.(code);
+  }
+
   async fetch(
     code: string,
     { signal, refresh = false }: FetchOptions = {},
   ): Promise<ProviderResponse> {
     // A fresh answer must not wait for a refresh that is in progress.
-    const known = refresh ? undefined : this.provider.peek?.(code);
+    const known = refresh ? undefined : this.peek(code);
     if (known) return known;
 
     let flight = this.flights.get(code);

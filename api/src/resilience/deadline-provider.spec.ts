@@ -13,6 +13,7 @@ import { MemoryStore } from './memory-store.js';
 import { RetryProvider } from './retry-provider.js';
 import { SingleFlightProvider } from './single-flight-provider.js';
 import {
+  RECALL_TIMEOUT_MS,
   SNAPSHOT_READ_TIMEOUT_MS,
   SnapshotProvider,
 } from './snapshot-provider.js';
@@ -386,5 +387,121 @@ describe('DeadlineProvider', () => {
       a: { origin: 'stale', error: 'timeout' },
       b: { origin: 'stale', error: 'timeout' },
     });
+  });
+});
+
+describe('DeadlineProvider.recall', () => {
+  let logged: jest.Spied<Logger['error']>;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: START });
+    logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('gives the stored answer without a call to the source', async () => {
+    const { provider, fetch } = setup();
+
+    await expect(provider.recall(CODE)).resolves.toMatchObject({
+      data: { name: 'saved' },
+      fetchedAt,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a slow database well before the deadline', async () => {
+    const { provider, store } = setup();
+    store.load.mockImplementation(hang);
+
+    const recalled = watch(provider.recall(CODE).then((s) => ({ s })));
+    await advance(RECALL_TIMEOUT_MS);
+
+    expect(recalled.value).toEqual({ s: undefined });
+    expect(logged).toHaveBeenCalledWith(
+      'Snapshot read failed for "demo": SnapshotReadTimeout',
+    );
+    expect(RECALL_TIMEOUT_MS).toBeLessThan(DEADLINE_MS / 2);
+  });
+
+  it('gives nothing when the database fails', async () => {
+    const { provider, store } = setup();
+    store.load.mockRejectedValue(new Error('down'));
+
+    await expect(provider.recall(CODE)).resolves.toBeUndefined();
+  });
+
+  it('gives nothing once the source has refused our access', async () => {
+    const { provider, calls } = setup();
+    const asked = provider.fetch(CODE);
+    await advance(0);
+    calls[0]!({ status: 'failed', errorClass: 'our_fault', reason: 'auth' });
+    await asked;
+
+    await expect(provider.recall(CODE)).resolves.toBeUndefined();
+  });
+
+  it('gives nothing once the source has said it has no such company', async () => {
+    const { provider, calls, store } = setup();
+    store.delete.mockImplementation(hang);
+    const asked = provider.fetch(CODE);
+    await advance(0);
+    calls[0]!({ status: 'not_found', fetchedAt });
+    await asked;
+
+    const recalled = provider.recall(CODE);
+    await advance(RECALL_TIMEOUT_MS);
+
+    await expect(recalled).resolves.toBeUndefined();
+  });
+
+  it('reads the database once while the source is fresh', async () => {
+    const { provider, store } = setup();
+
+    await provider.recall(CODE);
+    await advance(599_000);
+    await expect(provider.recall(CODE)).resolves.toMatchObject({ fetchedAt });
+    expect(store.load).toHaveBeenCalledTimes(1);
+
+    await advance(1000);
+    await provider.recall(CODE);
+    expect(store.load).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<[string, ProviderResponse]>([
+    ['not_found', { status: 'not_found', fetchedAt }],
+    [
+      'a refused login',
+      { status: 'failed', errorClass: 'our_fault', reason: 'auth' },
+    ],
+  ])('takes back what it gave from memory after %s', async (_, response) => {
+    const { provider, calls } = setup();
+    const before = await provider.recall(CODE);
+    expect(before!.stands()).toBe(true);
+
+    const asked = provider.fetch(CODE);
+    await advance(0);
+    calls[0]!(response);
+    await asked;
+
+    expect(before!.stands()).toBe(false);
+    await expect(provider.recall(CODE)).resolves.toBeUndefined();
+  });
+
+  it('forgets what it kept once the source answers anew', async () => {
+    const { provider, calls, store } = setup();
+    await provider.recall(CODE);
+
+    const asked = provider.fetch(CODE, { refresh: true });
+    await advance(0);
+    calls[0]!(found('newer'));
+    await asked;
+
+    await expect(provider.recall(CODE)).resolves.toMatchObject({
+      data: { name: 'newer' },
+    });
+    expect(store.load).toHaveBeenCalledTimes(2);
   });
 });

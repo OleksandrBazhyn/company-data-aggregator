@@ -19,6 +19,7 @@ const CODE = '97531864';
 
 interface Body {
   certificates: Record<string, unknown>[];
+  sources: Record<string, { fetchedAt?: string }>;
 }
 
 describe('Auxiliary source (e2e)', () => {
@@ -107,5 +108,36 @@ describe('Auxiliary source (e2e)', () => {
       },
     });
     await written(1);
+  });
+
+  it('is not asked again about known certificates, also after a restart', async () => {
+    await start();
+    await clean();
+    const first = await get().expect(200);
+    await written(2);
+    await app!.close();
+
+    // Broken now: an answer with contacts cannot come from a call to it.
+    await start({ MOCK_REQUESTS_FAULT: 'server_error' });
+    const second = await get().expect(200);
+
+    const before = first.body as Body;
+    const after = second.body as Body;
+    expect(after.certificates).toEqual(before.certificates);
+    expect(after).toMatchObject({
+      sources: {
+        mock: { origin: 'live' },
+        'mock-requests': {
+          status: 'found',
+          origin: 'cache',
+          fetchedAt: before.sources['mock-requests']!.fetchedAt,
+        },
+      },
+    });
+
+    const refreshed = await get().query({ refresh: true }).expect(200);
+    expect(refreshed.body).toMatchObject({
+      sources: { 'mock-requests': { status: 'found', origin: 'stale' } },
+    });
   });
 });
