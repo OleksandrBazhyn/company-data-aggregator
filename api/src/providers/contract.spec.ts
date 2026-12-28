@@ -206,11 +206,21 @@ describe('providerContract', () => {
     await expect(run('blocked', undefined as never)).rejects.toThrow('blocked');
   });
 
+  it('takes a fallback', async () => {
+    const fallback = gives(GOOD, { role: 'fallback', standsInFor: 'mock' });
+
+    await expect(run('found', fallback)).resolves.toBeUndefined();
+  });
+
   it.each<[string, ContractScenario, string]>([
     ['another name', gives(GOOD, { name: 'other' }), 'name'],
     ['an unknown category', gives(GOOD, { categories: ['x'] }), 'categories'],
     ['a negative ttl', gives(GOOD, { ttl: { freshSec: -1 } }), 'ttl'],
-    ['the role fallback', gives(GOOD, { role: 'fallback' }), 'fallback'],
+    [
+      'a fallback without a target',
+      gives(GOOD, { role: 'fallback' }),
+      'standsInFor',
+    ],
     ['a concurrency of 0', gives(GOOD, { concurrency: 0 }), 'concurrency'],
     ['a status of its own', gives({ status: 'ok' }), 'status'],
     ['a cached mark', gives({ ...GOOD, cached: true }), 'cached'],

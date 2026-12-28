@@ -2,7 +2,11 @@ import { jest } from '@jest/globals';
 import { dedupeLicenses } from '../domain/dedupe.js';
 import { enrichCertificates } from '../domain/enrich.js';
 import { certificateStatus } from '../domain/status.js';
-import { MockProvider, MockRequestsProvider } from './mock.provider.js';
+import {
+  MockFallbackProvider,
+  MockProvider,
+  MockRequestsProvider,
+} from './mock.provider.js';
 import type {
   CompanyDataProvider,
   ProviderResponse,
@@ -300,5 +304,39 @@ describe('MockRequestsProvider', () => {
 
       expect(login).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('MockFallbackProvider', () => {
+  const fallback = () =>
+    new MockFallbackProvider({ now: () => NOW, delayMs: 0 });
+
+  it('stands in for the certificates of the main mock', () => {
+    const provider: CompanyDataProvider = fallback();
+
+    expect(provider).toMatchObject({
+      name: 'mock-fallback',
+      role: 'fallback',
+      standsInFor: 'mock',
+      categories: ['certificates'],
+    });
+  });
+
+  it('lists the same certificates without saying which are revoked', async () => {
+    const main = await found('12345678');
+    const response = await fallback().fetch('12345678');
+
+    if (response.status !== 'found') throw new Error(response.status);
+    const list = response.data.certificates!;
+    expect(list.map((c) => c.serial)).toEqual(
+      main.data.certificates!.map((c) => c.serial),
+    );
+    for (const certificate of list) {
+      expect(certificate).toMatchObject({
+        status: 'UNKNOWN',
+        crypt: 'UNKNOWN',
+      });
+      expect(certificate).not.toHaveProperty('storageType');
+    }
   });
 });

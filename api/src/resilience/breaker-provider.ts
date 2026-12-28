@@ -45,6 +45,7 @@ export class BreakerProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   readonly timeoutMs?: number;
   readonly concurrency?: number;
   private readonly logger = new Logger(BreakerProvider.name);
@@ -66,6 +67,7 @@ export class BreakerProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.timeoutMs = provider.timeoutMs;
     this.concurrency = provider.concurrency;
   }

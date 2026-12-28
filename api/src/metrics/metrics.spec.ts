@@ -68,6 +68,8 @@ describe('GET /metrics', () => {
           validate: () =>
             parseEnv({
               DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+              // A fallback would answer for the source which these tests break.
+              PROVIDERS: 'mock,mock-requests',
               BREAKER_FAILURES: '2',
               METRICS_TOKEN,
             }),

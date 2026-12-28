@@ -170,11 +170,6 @@ export function providerContract(
     const made = await scenario();
     assert.match(name, SOURCE_NAME, 'the service takes no such source name');
     checkProvider(name, made.provider);
-    assert.notEqual(
-      made.provider.role,
-      'fallback',
-      'the role "fallback" is not supported yet',
-    );
     assert.ok(
       isCompanyCode(made.code),
       'the code of a scenario must be a company code',

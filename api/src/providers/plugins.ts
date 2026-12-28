@@ -23,7 +23,7 @@ export interface ProviderPlugin {
    * provider must have the same `name`. Only factories of enabled sources are
    * called, once, at startup. The fields of the provider are read then. Of an
    * error thrown here or by `fetch` only the `code` is logged, never the
-   * message. The role `fallback` is not supported yet.
+   * message.
    */
   readonly sources: Readonly<
     Record<string, (context: PluginContext) => CompanyDataProvider>
@@ -57,6 +57,7 @@ const providerSchema = z.object({
   categories: z.array(z.enum(Object.keys(CATEGORIES))),
   ttl: z.object({ freshSec: seconds, staleSec: seconds }),
   role: z.enum(Object.keys(ROLES)),
+  standsInFor: z.string().regex(SOURCE_NAME).optional(),
   timeoutMs: z.number().int().min(1).max(MAX_TIMEOUT_MS).optional(),
   concurrency: z.number().int().min(1).optional(),
   fetch: z.custom((value) => typeof value === 'function'),
@@ -72,6 +73,12 @@ export function checkProvider(
     ? []
     : result.error.issues.map((issue) => issue.path.join('.') || 'provider');
   if (result.success && provider.name !== name) fields.push('name');
+  if (
+    result.success &&
+    (provider.role === 'fallback') !== (provider.standsInFor !== undefined)
+  ) {
+    fields.push('standsInFor');
+  }
   if (fields.length > 0) {
     throw new Error(
       `The provider of source "${name}" has wrong fields: ${fields.join(', ')}`,
@@ -107,7 +114,6 @@ export async function loadPlugins(
       taken.add(name);
       const source = `The source "${name}" of plugin "${specifier}"`;
       sources.set(name, () => {
-        let provider: CompanyDataProvider;
         try {
           const made = factory({ env: { ...env } });
           if (made instanceof Promise) {
@@ -115,16 +121,10 @@ export async function loadPlugins(
             made.catch(() => undefined);
             throw Object.assign(new Error(), { code: 'ASYNC_FACTORY' });
           }
-          provider = contain(made, source);
+          return contain(made, source);
         } catch (error) {
           throw new Error(`${source} failed to start (${errorCode(error)})`);
         }
-        if (provider.role === 'fallback') {
-          throw new Error(
-            `${source} has the role "fallback", which is not supported yet`,
-          );
-        }
-        return provider;
       });
     }
   }
@@ -140,7 +140,8 @@ function contain(
   made: CompanyDataProvider,
   source: string,
 ): CompanyDataProvider {
-  const { name, categories, ttl, role, timeoutMs, concurrency } = made;
+  const { name, categories, ttl, role, standsInFor, timeoutMs, concurrency } =
+    made;
   // Read apart from its object, which it is called on below.
   const fetch = Reflect.get(made, 'fetch') as CompanyDataProvider['fetch'];
   return {
@@ -151,6 +152,7 @@ function contain(
         ? { freshSec: ttl.freshSec, staleSec: ttl.staleSec }
         : ttl,
     role,
+    standsInFor,
     timeoutMs,
     concurrency,
     fetch:

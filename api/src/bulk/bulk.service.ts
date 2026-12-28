@@ -112,9 +112,12 @@ export class BulkService implements OnModuleDestroy {
     @Inject(COMPANY_PROVIDERS) providers: CompanyDataProvider[],
     private readonly recorder: CompanyRecorder,
   ) {
-    const shares = providers.map((p) =>
-      Math.floor((p.concurrency ?? DEFAULT_PROVIDER_CONCURRENCY) / 2),
-    );
+    // No fallback is asked here: partial data would count as a failure anyway.
+    const shares = providers
+      .filter((p) => p.role !== 'fallback')
+      .map((p) =>
+        Math.floor((p.concurrency ?? DEFAULT_PROVIDER_CONCURRENCY) / 2),
+      );
     this.concurrency = Math.max(1, Math.min(MAX_BULK_CONCURRENCY, ...shares));
     this.auxiliary = new Set(
       providers.flatMap((p) => (p.role === 'auxiliary' ? [p.name] : [])),
@@ -238,7 +241,7 @@ export class BulkService implements OnModuleDestroy {
 
   private async resultOf(code: string): Promise<BulkResult> {
     try {
-      const company = await this.companies.lookup(code);
+      const company = await this.companies.lookup(code, { fallback: false });
       const problems = problemsOf(company.sources);
       // An auxiliary source only adds contacts, which the row does not show.
       if (problems.some(({ source }) => !this.auxiliary.has(source!))) {

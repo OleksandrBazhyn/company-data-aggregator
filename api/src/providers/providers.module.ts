@@ -11,14 +11,23 @@ import {
   type CacheEntry,
   CachedProvider,
 } from '../resilience/cached-provider.js';
-import { DeadlineProvider } from '../resilience/deadline-provider.js';
+import {
+  DeadlineProvider,
+  FALLBACK_RESERVE_MS,
+} from '../resilience/deadline-provider.js';
 import { LimitProvider } from '../resilience/limit-provider.js';
 import { MemoryStore } from '../resilience/memory-store.js';
 import { PrismaSnapshotStore } from '../resilience/prisma-snapshot-store.js';
 import { RetryProvider } from '../resilience/retry-provider.js';
 import { SingleFlightProvider } from '../resilience/single-flight-provider.js';
 import { SnapshotProvider } from '../resilience/snapshot-provider.js';
-import { MockProvider, MockRequestsProvider } from './mock.provider.js';
+import type { SnapshotStore } from '../resilience/snapshot-store.js';
+import {
+  MockFallbackProvider,
+  MockProvider,
+  MockRequestsProvider,
+} from './mock.provider.js';
+import { FallbackContent } from './fallback-content.js';
 import { checkProvider, loadPlugins } from './plugins.js';
 import {
   COMPANY_PROVIDERS,
@@ -43,7 +52,43 @@ const AVAILABLE = new Map<string, ProviderFactory>([
         fault: config.get('MOCK_REQUESTS_FAULT', { infer: true }),
       }),
   ],
+  [
+    'mock-fallback',
+    (config) =>
+      new MockFallbackProvider({
+        fault: config.get('MOCK_FALLBACK_FAULT', { infer: true }),
+      }),
+  ],
 ]);
+
+/** A fallback source keeps no snapshots: only its source may be `stale`. */
+const NO_SNAPSHOTS: SnapshotStore = {
+  load: () => Promise.resolve(undefined),
+  save: () => Promise.resolve(),
+  delete: () => Promise.resolve(),
+};
+
+/** The fallbacks by the name of the source each one stands in for. */
+function fallbacksOf(
+  providers: readonly CompanyDataProvider[],
+): Map<string, CompanyDataProvider> {
+  const fallbacks = new Map<string, CompanyDataProvider>();
+  for (const provider of providers) {
+    const { name, standsInFor } = provider;
+    if (standsInFor === undefined) continue;
+    const target = providers.find((p) => p.name === standsInFor);
+    if (target?.role !== 'primary') {
+      throw new Error(
+        `"${name}" stands in for "${standsInFor}", which is not a primary provider named in PROVIDERS`,
+      );
+    }
+    if (fallbacks.has(standsInFor)) {
+      throw new Error(`"${standsInFor}" has more than one fallback`);
+    }
+    fallbacks.set(standsInFor, provider);
+  }
+  return fallbacks;
+}
 
 async function createProviders(
   config: ConfigService<Env, true>,
@@ -70,7 +115,7 @@ async function createProviders(
   const deadlineMs = config.get('REQUEST_DEADLINE_MS', { infer: true });
   const probeCode = config.get('PROBE_CODE', { infer: true });
 
-  const providers = [...names].map((name) => {
+  const created = [...names].map((name) => {
     const create = available.get(name);
     if (!create) {
       const known = [...available.keys()].join(', ');
@@ -80,8 +125,24 @@ async function createProviders(
     }
     const provider = create(config);
     checkProvider(name, provider);
+    return provider;
+  });
+  const fallbacks = fallbacksOf(created);
+
+  // A fallback is asked once its source has failed, and gets what is then left
+  // of the deadline of the request: at least the reserve (D-12).
+  const reserveMs = Math.min(FALLBACK_RESERVE_MS, Math.floor(deadlineMs / 2));
+  const deadlineOf = ({ name }: CompanyDataProvider) =>
+    fallbacks.has(name) ? deadlineMs - reserveMs : deadlineMs;
+
+  const providers = created.map((provider) => {
+    const { name } = provider;
     states.register(name);
-    const checked = new ContentCheck(provider, probeCode);
+    const probed = new ContentCheck(provider, probeCode);
+    const checked =
+      provider.role === 'fallback'
+        ? new FallbackContent(probed, probeCode)
+        : probed;
     const guarded = new BreakerProvider(checked, {
       ...breaker,
       onCall: (response, durationMs, current) => {
@@ -97,12 +158,15 @@ async function createProviders(
     );
     const limited = new LimitProvider(guarded);
     const retried = new RetryProvider(limited);
-    const source = new SnapshotProvider(retried, snapshots);
+    const source = new SnapshotProvider(
+      retried,
+      provider.role === 'fallback' ? NO_SNAPSHOTS : snapshots,
+    );
     probes.add(source);
     return new DeadlineProvider(
       new SingleFlightProvider(new CachedProvider(source, cache)),
       source,
-      deadlineMs,
+      deadlineOf(provider),
     );
   });
 

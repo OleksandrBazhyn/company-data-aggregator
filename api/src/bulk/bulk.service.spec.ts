@@ -295,6 +295,18 @@ describe('BulkService', () => {
     ]);
   });
 
+  it('is not slowed by the limit of a fallback, which it does not ask', async () => {
+    holdAnswers();
+    bulk = serviceOver({ lookup } as unknown as CompaniesService, [
+      { role: 'fallback', concurrency: 1 } as CompanyDataProvider,
+    ]);
+
+    bulk.create('a', codes(5));
+    await settle();
+
+    expect(lookup).toHaveBeenCalledTimes(MAX_BULK_CONCURRENCY);
+  });
+
   it('runs a few lookups at once, over all jobs, and takes turns', async () => {
     holdAnswers();
     const first = codes(5);
@@ -317,7 +329,10 @@ describe('BulkService', () => {
     expect(asked).toHaveLength(7);
     // The short list does not wait behind the long one.
     expect(asked.indexOf(second[1])).toBeLessThan(asked.indexOf(first[4]));
-    expect(lookup.mock.calls.every(([, options]) => !options)).toBe(true);
+    // Partial data counts as a failure, so no fallback is worth asking.
+    expect(lookup.mock.calls.map(([, options]) => options)).toEqual(
+      lookup.mock.calls.map(() => ({ fallback: false })),
+    );
   });
 
   it.each([

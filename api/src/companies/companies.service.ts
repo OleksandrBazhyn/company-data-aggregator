@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { CompanyRecorder } from './company-recorder.js';
-import { dedupeLicenses } from '../domain/dedupe.js';
+import { dedupeLicenses, newCertificates } from '../domain/dedupe.js';
 import {
   type CertificateRequest,
   enrichCertificates,
@@ -32,7 +32,10 @@ import {
   type ProviderErrorClass,
   type ProviderFailureReason,
   type ProviderResponse,
+  type ProviderRole,
 } from '../providers/provider.interface.js';
+import type { DeadlineFetchOptions } from '../resilience/deadline-provider.js';
+import { mayStandIn } from '../resilience/snapshot-provider.js';
 
 type ModuleWithStatus = LicenseModule & { status: ExpiryStatus | 'unknown' };
 
@@ -57,6 +60,8 @@ export interface SourceState {
 export interface LookupOptions extends Pick<FetchOptions, 'refresh'> {
   /** `false` if the consumer takes no stale data; `true` by default. */
   stale?: boolean;
+  /** `false` if partial data is of no use: no fallback source is then asked. */
+  fallback?: boolean;
 }
 
 export interface CompanyLookup {
@@ -70,6 +75,12 @@ export interface CompanyLookup {
     status: CertificateStatus;
   })[];
   sources: Record<string, SourceState>;
+}
+
+interface Answer {
+  name: string;
+  role: ProviderRole;
+  response: ProviderResponse;
 }
 
 /** The 502 of a lookup, which also tells a caller within the service why. */
@@ -92,31 +103,22 @@ export class CompaniesService {
 
   async lookup(
     code: string,
-    { refresh, stale = true }: LookupOptions = {},
+    { refresh, stale = true, fallback = true }: LookupOptions = {},
   ): Promise<CompanyLookup> {
-    const answers = await Promise.all(
-      this.providers.map(async (provider) => {
-        const response = await this.ask(provider, code, refresh);
-        // A refresh does not look into the cache.
-        if (!refresh) {
-          const hit = 'cached' in response && response.cached;
-          this.metrics.cacheLookup(provider.name, hit ? 'hit' : 'miss');
-        }
-        return {
-          name: provider.name,
-          role: provider.role,
-          response: stale ? response : refuseStale(response),
-        };
-      }),
-    );
+    const answers = await this.askAll(code, { refresh, stale, fallback });
 
     const sources = Object.fromEntries(
-      answers.map(({ name, response }) => [name, toSourceState(response)]),
+      answers.map(({ name, role, response }) => [
+        name,
+        toSourceState(response, role),
+      ]),
     );
     // An auxiliary source only adds details, so it says nothing about the company.
     const deciding = answers.filter(({ role }) => role !== 'auxiliary');
-    const answered = liveFirst(deciding);
-    const found = answered.map(({ data }) => data);
+    const answered = liveFirst(deciding.filter((a) => a.role !== 'fallback'));
+    // Incomplete data comes after all the rest, stale included (FR-11).
+    const spare = liveFirst(deciding.filter((a) => a.role === 'fallback'));
+    const found = [...answered, ...spare].map(({ data }) => data);
 
     if (found.length === 0) {
       // Only a unanimous "not found" proves that there is no such company.
@@ -132,16 +134,23 @@ export class CompaniesService {
     const now = new Date();
     const licenses = found.flatMap((data) => data.licenses ?? []);
     const name = found.find((data) => data.name)?.name ?? null;
-    const given = found.flatMap((data) => data.certificates ?? []);
+    const own = answered.flatMap(({ data }) => data.certificates ?? []);
+    const added = spare.flatMap(({ data }) => data.certificates ?? []);
+    const given = [...own, ...newCertificates(added, own)];
     const requests = this.requestsFrom(answers);
-    const certificates = enrichCertificates(given, requests.all);
+    // Enriched apart: the certificates of a fallback must not take requests from
+    // the others, which are also what is stored.
+    const certificates = [
+      ...enrichCertificates(own, requests.all),
+      ...enrichCertificates(given, requests.all).slice(own.length),
+    ];
     this.record(
       code,
       name,
       answered,
       // What only a stale request tells is not stored as just said.
       requests.fresh.length < requests.all.length
-        ? enrichCertificates(given, requests.fresh)
+        ? enrichCertificates(own, requests.fresh)
         : certificates,
     );
 
@@ -165,6 +174,61 @@ export class CompaniesService {
         ),
       })),
       sources,
+    };
+  }
+
+  /**
+   * Asks every source, and the fallback of each one which has failed with
+   * nothing older to show.
+   */
+  private async askAll(
+    code: string,
+    options: LookupOptions & { stale: boolean; fallback: boolean },
+  ): Promise<Answer[]> {
+    const startedAt = performance.now();
+    const chains = await Promise.all(
+      this.providers
+        .filter(({ role }) => role !== 'fallback')
+        .map(async (provider) => {
+          const own = await this.answer(provider, code, options);
+          const spare = this.providers.find(
+            (p) => p.standsInFor === provider.name,
+          );
+          if (
+            !options.fallback ||
+            !spare ||
+            own.response.status !== 'failed' ||
+            !mayStandIn(own.response)
+          ) {
+            return { own };
+          }
+          const other = await this.answer(spare, code, options, startedAt);
+          const response = incomplete(other.response, provider, spare);
+          return { own, spare: { ...other, response } };
+        }),
+    );
+    return [
+      ...chains.map(({ own }) => own),
+      ...chains.flatMap(({ spare }) => spare ?? []),
+    ];
+  }
+
+  private async answer(
+    provider: CompanyDataProvider,
+    code: string,
+    { refresh, stale }: LookupOptions & { stale: boolean },
+    startedAt?: number,
+  ): Promise<Answer> {
+    const response = await this.ask(provider, code, { refresh, startedAt });
+    // A refresh does not look into the cache.
+    if (!refresh) {
+      const hit = 'cached' in response && response.cached;
+      this.metrics.cacheLookup(provider.name, hit ? 'hit' : 'miss');
+    }
+    return {
+      name: provider.name,
+      role: provider.role,
+      response: stale ? response : refuseStale(response),
     };
   }
 
@@ -238,7 +302,7 @@ export class CompaniesService {
   private async ask(
     provider: CompanyDataProvider,
     code: string,
-    refresh: boolean | undefined,
+    options: Omit<DeadlineFetchOptions, 'signal'>,
   ): Promise<ProviderResponse> {
     // The signal only asks the provider to stop, so the race enforces the deadline.
     const controller = new AbortController();
@@ -256,7 +320,7 @@ export class CompaniesService {
 
     try {
       return await Promise.race([
-        provider.fetch(code, { signal: controller.signal, refresh }),
+        provider.fetch(code, { ...options, signal: controller.signal }),
         deadline,
       ]);
     } catch (error) {
@@ -268,6 +332,24 @@ export class CompaniesService {
       clearTimeout(timer);
     }
   }
+}
+
+/** Marks what the answer of a fallback is without, of what its source gives. */
+function incomplete(
+  response: ProviderResponse,
+  of: CompanyDataProvider,
+  by: CompanyDataProvider,
+): ProviderResponse {
+  if (response.status !== 'found') return response;
+  return {
+    ...response,
+    unavailable: [
+      ...new Set([
+        ...(response.unavailable ?? []),
+        ...of.categories.filter((c) => !by.categories.includes(c)),
+      ]),
+    ],
+  };
 }
 
 /** What the sources found, live data first: it wins over stale data. */
@@ -305,7 +387,10 @@ function refuseStale(response: ProviderResponse): ProviderResponse {
     : response;
 }
 
-function toSourceState(response: ProviderResponse): SourceState {
+function toSourceState(
+  response: ProviderResponse,
+  role: ProviderRole,
+): SourceState {
   switch (response.status) {
     case 'failed':
       return {
@@ -324,8 +409,14 @@ function toSourceState(response: ProviderResponse): SourceState {
           error: stale.reason,
         };
       }
-      if (unavailable?.length) {
-        return { status, origin: 'partial', fetchedAt, unavailable };
+      // Whatever a fallback gives is a part of what the source would give.
+      if (role === 'fallback' || unavailable?.length) {
+        return {
+          status,
+          origin: 'partial',
+          fetchedAt,
+          ...(unavailable?.length && { unavailable }),
+        };
       }
       return { status, origin: cached ? 'cache' : 'live', fetchedAt };
     }

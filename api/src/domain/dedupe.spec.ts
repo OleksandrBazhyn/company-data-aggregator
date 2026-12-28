@@ -1,4 +1,4 @@
-import { dedupeLicenses } from './dedupe.js';
+import { dedupeLicenses, newCertificates } from './dedupe.js';
 
 const item = (name: string, expiresAt: string) => ({ name, expiresAt });
 
@@ -42,5 +42,15 @@ describe('dedupeLicenses', () => {
     dedupeLicenses(input);
 
     expect(input).toEqual(copy);
+  });
+});
+
+describe('newCertificates', () => {
+  const item = (serial: string, name = serial) => ({ serial, name });
+
+  it('leaves out known serials and repeats of its own', () => {
+    const added = [item('1', 'spare'), item('2'), item('2', 'again')];
+
+    expect(newCertificates(added, [item('1')])).toEqual([item('2')]);
   });
 });

@@ -40,6 +40,7 @@ export class LimitProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   readonly timeoutMs?: number;
   readonly concurrency: number;
   private readonly maxWaitMs: number;
@@ -53,6 +54,7 @@ export class LimitProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.timeoutMs = provider.timeoutMs;
     this.maxWaitMs = (provider.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS) / 2;
     this.concurrency = provider.concurrency ?? DEFAULT_PROVIDER_CONCURRENCY;

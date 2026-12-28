@@ -14,8 +14,19 @@ import {
 
 export const DEFAULT_REQUEST_DEADLINE_MS = 10_000;
 
+/** What a source with a fallback leaves of the deadline, at most half of it. */
+export const FALLBACK_RESERVE_MS = 2000;
+
 /** Lets the outer deadline fire after this one has answered. */
 const DEADLINE_SLACK_MS = 500;
+
+export interface DeadlineFetchOptions extends FetchOptions {
+  /**
+   * `performance.now()` of the start of the request, for a call made in the
+   * course of it: the deadline then counts from that moment.
+   */
+  startedAt?: number;
+}
 
 /** What may answer for a source that has not (the snapshot layer). */
 export interface StandIn {
@@ -36,6 +47,7 @@ export class DeadlineProvider implements CompanyDataProvider {
   readonly categories: readonly DataCategory[];
   readonly ttl: CompanyDataProvider['ttl'];
   readonly role: ProviderRole;
+  readonly standsInFor?: string;
   readonly timeoutMs: number;
   readonly concurrency?: number;
   private readonly logger = new Logger(DeadlineProvider.name);
@@ -49,14 +61,19 @@ export class DeadlineProvider implements CompanyDataProvider {
     this.categories = provider.categories;
     this.ttl = provider.ttl;
     this.role = provider.role;
+    this.standsInFor = provider.standsInFor;
     this.concurrency = provider.concurrency;
     this.timeoutMs = deadlineMs + DEADLINE_SLACK_MS;
   }
 
   async fetch(
     code: string,
-    options: FetchOptions = {},
+    { startedAt, ...options }: DeadlineFetchOptions = {},
   ): Promise<ProviderResponse> {
+    const deadlineMs =
+      startedAt === undefined
+        ? this.deadlineMs
+        : Math.max(0, this.deadlineMs - (performance.now() - startedAt));
     const controller = new AbortController();
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal])
@@ -71,7 +88,7 @@ export class DeadlineProvider implements CompanyDataProvider {
       () => {
         prepared = this.snapshots.standIn(code, timeout);
       },
-      Math.max(0, this.deadlineMs - SNAPSHOT_READ_TIMEOUT_MS),
+      Math.max(0, deadlineMs - SNAPSHOT_READ_TIMEOUT_MS),
     );
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<ProviderResponse>((resolve) => {
@@ -81,7 +98,7 @@ export class DeadlineProvider implements CompanyDataProvider {
         );
         resolve(prepared?.take() ?? timeout);
         controller.abort();
-      }, this.deadlineMs);
+      }, deadlineMs);
     });
 
     try {
