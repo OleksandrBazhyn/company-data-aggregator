@@ -7,6 +7,7 @@ import { CompanySearch } from './company-search.js';
 import { LoginPage } from './login-page.js';
 import { SessionProvider, useSession } from './session.js';
 import { Shell } from './shell.js';
+import { SlowHint } from './slow-hint.js';
 
 export function App({ googleClientId }: { googleClientId?: string }) {
   const [queries] = useState(
@@ -36,6 +37,7 @@ function Pages({ googleClientId }: { googleClientId?: string }) {
     return (
       <p role="status" className="px-4 py-24 text-center">
         Відновлюємо сесію…
+        <SlowHint />
       </p>
     );
   }

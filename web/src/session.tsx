@@ -17,6 +17,7 @@ import {
   type Session,
   signInDemo,
   signInWithGoogle,
+  TIMEOUT_MS,
   type User,
 } from './api.js';
 import { SIGN_IN_OPTIONS } from './demo.js';
@@ -50,7 +51,9 @@ async function refreshTwice(): Promise<Session> {
     return await refreshSession();
   } catch (error) {
     if (error instanceof ApiError && error.status < 500) throw error;
-    return refreshSession();
+    // Whoever has already waited for a silent server is not kept as long again.
+    const silent = (error as Error | undefined)?.name === 'TimeoutError';
+    return refreshSession(silent ? TIMEOUT_MS : undefined);
   }
 }
 

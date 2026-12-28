@@ -1,0 +1,56 @@
+# The public demo on the mock sources (D-52): docs/deploy-demo.md.
+services:
+  - type: web
+    runtime: docker
+    name: company-aggregator-demo-api
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./api/Dockerfile
+    dockerContext: ./api
+    # `live` does not touch the database, so a check does not wake it (D-19).
+    healthCheckPath: /health/live
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: AUTH_DEMO_LOGIN
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "1"
+
+  - type: web
+    runtime: static
+    name: company-aggregator-demo
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.2
+    routes:
+      # The same origin for the page and the api, as behind nginx (D-44).
+      - type: rewrite
+        source: /api/*
+        destination: https://company-aggregator-demo-api.onrender.com/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    # Those of web/nginx/security-headers.conf, without Google: the demo has no client.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000

@@ -6,6 +6,7 @@ import { DemoWarning, useSignInOptions } from './demo.js';
 import { GoogleButton } from './google-button.js';
 import { signInFailure } from './messages.js';
 import { useSession } from './session.js';
+import { SlowHint } from './slow-hint.js';
 
 export function LoginPage({ googleClientId }: { googleClientId?: string }) {
   const { user, notice, unknown, automatic, signIn, signInToDemo, restore } =
@@ -87,7 +88,12 @@ export function LoginPage({ googleClientId }: { googleClientId?: string }) {
           перезапустіть web.
         </p>
       )}
-      {attempt.isPending && <p role="status">Входимо…</p>}
+      {attempt.isPending && (
+        <p role="status">
+          Входимо…
+          <SlowHint />
+        </p>
+      )}
     </main>
   );
 }

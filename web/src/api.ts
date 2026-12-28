@@ -20,17 +20,20 @@ export class ApiError extends Error {
 }
 
 // Longer than the 10 s the API itself gives a request (D-30).
-const TIMEOUT_MS = 15_000;
+export const TIMEOUT_MS = 15_000;
+// The first requests of a visit may find a free host asleep (D-52).
+const WAKE_TIMEOUT_MS = 90_000;
 
 export async function request<T>(
   path: string,
   init?: RequestInit,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
     // The URL may hold a tax number, the answer personal data: not for the disk.
     cache: 'no-store',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     const retryAfter = Number(response.headers.get('Retry-After'));
@@ -61,8 +64,12 @@ const COOKIE_REQUEST = {
   headers: { 'X-Requested-With': 'web' },
 };
 
-async function session(path: string, init: RequestInit): Promise<Session> {
-  const answer = await request<Partial<Session>>(path, init);
+async function session(
+  path: string,
+  init: RequestInit,
+  timeoutMs?: number,
+): Promise<Session> {
+  const answer = await request<Partial<Session>>(path, init, timeoutMs);
   if (!answer.accessToken) throw new Error('The API gave no session');
   return { accessToken: answer.accessToken, user: asUser(answer.user) };
 }
@@ -77,13 +84,14 @@ export const signInWithGoogle = (idToken: string) =>
     body: JSON.stringify({ idToken }),
   });
 
-export const signInDemo = () => session('/auth/demo', COOKIE_REQUEST);
+export const signInDemo = () =>
+  session('/auth/demo', COOKIE_REQUEST, WAKE_TIMEOUT_MS);
 
 export async function signInOptions() {
   const { demo, maxBulkCodes } = await request<{
     demo?: unknown;
     maxBulkCodes?: unknown;
-  }>('/auth/methods');
+  }>('/auth/methods', undefined, WAKE_TIMEOUT_MS);
   return {
     demo: demo === true,
     maxBulkCodes:
@@ -95,6 +103,7 @@ export async function signInOptions() {
 const OUTLIVES_PAGE = { ...COOKIE_REQUEST, keepalive: true };
 
 /** Trades the refresh cookie for a new access token. */
-export const refreshSession = () => session('/auth/refresh', OUTLIVES_PAGE);
+export const refreshSession = (timeoutMs = WAKE_TIMEOUT_MS) =>
+  session('/auth/refresh', OUTLIVES_PAGE, timeoutMs);
 
 export const logout = () => request<void>('/auth/logout', OUTLIVES_PAGE);
