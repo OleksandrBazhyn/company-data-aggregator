@@ -30,6 +30,10 @@ const ENDINGS = {
 
 type Ending = keyof typeof ENDINGS;
 
+type ApiInit = Omit<RequestInit, 'headers'> & {
+  headers?: Record<string, string>;
+};
+
 /** All that one tab tells the others. */
 interface Told {
   ending: Ending;
@@ -66,7 +70,7 @@ interface SessionContext extends State {
   signOut: () => Promise<void>;
   restore: () => void;
   /** A request as the signed-in user; an expired token is renewed. */
-  api: <T>(path: string) => Promise<T>;
+  api: <T>(path: string, init?: ApiInit) => Promise<T>;
   /** Keeps the searched code over a new sign-in of the same user. */
   remember: (code?: string) => void;
   recall: () => string | undefined;
@@ -215,11 +219,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [endEverywhere]);
 
   const api = useCallback(
-    async <T,>(path: string) => {
+    async <T,>(path: string, init?: ApiInit) => {
       const asked = generation.current;
       const send = (accessToken?: string) =>
         request<T>(path, {
-          headers: { Authorization: `Bearer ${accessToken}` },
+          ...init,
+          headers: {
+            ...init?.headers,
+            Authorization: `Bearer ${accessToken}`,
+          },
         });
       try {
         const used = current.current?.accessToken;

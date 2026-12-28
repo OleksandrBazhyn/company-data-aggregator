@@ -2,15 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { type SubmitEvent, useRef, useState } from 'react';
 
 import { ApiError } from './api.js';
-import { asCompany } from './company.js';
+import { asCompany, isCompanyCode } from './company.js';
 import { CompanyView } from './company-view.js';
 import { INVALID_CODE, searchFailure } from './messages.js';
 import { useSession } from './session.js';
+import { useUserId } from './shell.js';
 
 const BUTTON =
   'cursor-pointer rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:cursor-default disabled:opacity-50';
 
-export function CompanySearch({ userId }: { userId: string }) {
+export function CompanySearch() {
+  const userId = useUserId();
   const { api, recall, remember } = useSession();
   const [code, setCode] = useState(recall);
   const [input, setInput] = useState(code ?? '');
@@ -45,7 +47,7 @@ export function CompanySearch({ userId }: { userId: string }) {
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const typed = input.trim();
-    const valid = /^(\d{8}|\d{10})$/.test(typed);
+    const valid = isCompanyCode(typed);
     setInvalid(!valid);
     if (!valid) return;
     remember(typed);
