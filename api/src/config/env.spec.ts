@@ -14,6 +14,7 @@ describe('parseEnv', () => {
       MOCK_PARTNER_FAULT: 'none',
       PLUGINS: [],
       AUTH_DISABLED: false,
+      AUTH_DEMO_LOGIN: false,
       RATE_LIMIT: 120,
       RATE_LIMIT_WINDOW_SEC: 60,
       CORS_ORIGINS: [],
@@ -532,6 +533,50 @@ describe('parseEnv', () => {
       expect(() =>
         parseEnv({ ...base, ...google, GOOGLE_ALLOWED_DOMAIN: domain }),
       ).toThrow('GOOGLE_ALLOWED_DOMAIN');
+    });
+  });
+
+  describe('AUTH_DEMO_LOGIN', () => {
+    const demo = { ...base, AUTH_DEMO_LOGIN: 'true' };
+
+    it.each([
+      [undefined, false],
+      ['', false],
+      ['false', false],
+      ['true', true],
+    ])('reads "%s"', (value, expected) => {
+      const env = parseEnv({ ...base, AUTH_DEMO_LOGIN: value });
+
+      expect(env.AUTH_DEMO_LOGIN).toBe(expected);
+    });
+
+    it('rejects another value', () => {
+      expect(() => parseEnv({ ...base, AUTH_DEMO_LOGIN: 'yes' })).toThrow(
+        'AUTH_DEMO_LOGIN',
+      );
+    });
+
+    it('starts in production on some of the built-in mocks', () => {
+      const env = parseEnv({
+        ...demo,
+        NODE_ENV: 'production',
+        PROVIDERS: 'mock,mock-partner',
+      });
+
+      expect(env.AUTH_DEMO_LOGIN).toBe(true);
+    });
+
+    it.each<[string, Record<string, string>]>([
+      ['a plugin', { PLUGINS: './plugins/source.mjs' }],
+      ['a source which is not a mock', { PROVIDERS: 'mock,registry' }],
+      [
+        'authentication off',
+        { NODE_ENV: 'development', AUTH_DISABLED: 'true' },
+      ],
+    ])('does not start with %s', (_, changes) => {
+      expect(() => parseEnv({ ...demo, ...changes })).toThrow(
+        /AUTH_DEMO_LOGIN: /,
+      );
     });
   });
 });

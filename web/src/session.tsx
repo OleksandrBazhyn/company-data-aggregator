@@ -15,9 +15,11 @@ import {
   refreshSession,
   request,
   type Session,
+  signInDemo,
   signInWithGoogle,
   type User,
 } from './api.js';
+import { SIGN_IN_OPTIONS } from './demo.js';
 import { ACCESS_DENIED, restoreFailure, SESSION_ENDED } from './messages.js';
 import { withSessionLock } from './session-lock.js';
 
@@ -66,6 +68,7 @@ interface State {
 
 interface SessionContext extends State {
   signIn: (idToken: string) => Promise<void>;
+  signInToDemo: () => Promise<void>;
   /** Fails while the session is still open. */
   signOut: () => Promise<void>;
   restore: () => void;
@@ -94,6 +97,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // A tax number is personal data: in memory only, and only for who typed it.
   const searched = useRef<{ userId?: string; code?: string }>({});
 
+  // What was read for the user; how to sign in is the same for everybody.
+  const forget = useCallback(() => {
+    queries.removeQueries({
+      predicate: ({ queryKey }) => queryKey[0] !== SIGN_IN_OPTIONS,
+    });
+    queries.getMutationCache().clear();
+  }, [queries]);
+
   const start = useCallback(
     ({ accessToken, user }: Session) => {
       generation.current += 1;
@@ -102,10 +113,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         searched.current = { userId: user.id };
       }
       // Nothing of a previous user is left to the next one.
-      queries.clear();
+      forget();
       setState({ user, automatic: false });
     },
-    [queries],
+    [forget],
   );
 
   const end = useCallback(
@@ -113,10 +124,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       generation.current += 1;
       current.current = undefined;
       if (ending === 'signed-out') searched.current = {};
-      queries.clear();
+      forget();
       setState({ notice: ENDINGS[ending], automatic: false });
     },
-    [queries],
+    [forget],
   );
 
   /** The cookie is shared, so the other tabs of the user have no session. */
@@ -201,15 +212,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   // The first answer wins, and none which was asked for before a session ended.
-  const signIn = useCallback(
-    async (idToken: string) => {
+  const enter = useCallback(
+    async (ask: () => Promise<Session>) => {
       const asked = generation.current;
-      const session = await withSessionLock(() => signInWithGoogle(idToken));
+      const session = await withSessionLock(ask);
       if (current.current || generation.current !== asked) return;
       start(session);
     },
     [start],
   );
+  const signIn = useCallback(
+    (idToken: string) => enter(() => signInWithGoogle(idToken)),
+    [enter],
+  );
+  const signInToDemo = useCallback(() => enter(signInDemo), [enter]);
 
   const signOut = useCallback(async () => {
     window.google?.accounts.id.disableAutoSelect();
@@ -279,6 +295,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       value={{
         ...state,
         signIn,
+        signInToDemo,
         signOut,
         restore,
         api,

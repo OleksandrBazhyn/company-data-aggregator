@@ -128,6 +128,7 @@ beforeEach(() => {
     if (path === '/api/auth/refresh') return refresh();
     if (path === '/api/auth/logout') return new Response(null, { status: 204 });
     const method = init?.method ?? 'GET';
+    if (path === '/api/auth/methods') return json({ demo: false });
     calls.push({
       method,
       path,

@@ -11,6 +11,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -19,17 +20,26 @@ import {
   ApiOkResponse,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import type { Env } from '../config/env.js';
 import { ApiCommonErrors, ApiErrors } from '../http/error.dto.js';
 import type { AuthUser } from './access-token.js';
 import { CSRF_HEADER, CsrfHeaderGuard } from './csrf-header.guard.js';
+import { maxBulkCodes } from '../bulk/bulk-codes.pipe.js';
+import { DEMO_RATE_LIMIT, DemoCapGuard, DemoGuard } from './demo.js';
 import { IdTokenPipe } from './id-token.pipe.js';
 import { Public } from './public.decorator.js';
+import { RateLimitBucket } from './rate-limit-bucket.decorator.js';
 import {
   REFRESH_COOKIE,
   REFRESH_COOKIE_OPTIONS,
   refreshTokenOf,
 } from './refresh-cookie.js';
-import { GoogleSignInDto, ProfileDto, SignedInDto } from './sign-in.dto.js';
+import {
+  AuthMethodsDto,
+  GoogleSignInDto,
+  ProfileDto,
+  SignedInDto,
+} from './sign-in.dto.js';
 import { type SignedIn, SignInService } from './sign-in.service.js';
 
 /** What a route which sets or reads the cookie asks of a request. */
@@ -63,7 +73,44 @@ function answer(response: Response, { refresh, ...body }: SignedIn) {
 @ApiCommonErrors()
 @Controller('auth')
 export class SignInController {
-  constructor(private readonly signIn: SignInService) {}
+  constructor(
+    private readonly signIn: SignInService,
+    private readonly config: ConfigService<Env, true>,
+  ) {}
+
+  /** For the sign-in page, which has nobody signed in yet. */
+  @Public()
+  @Get('methods')
+  @ApiOkResponse({ type: AuthMethodsDto })
+  methods(): AuthMethodsDto {
+    const demo = this.config.get('AUTH_DEMO_LOGIN', { infer: true });
+    return { demo, maxBulkCodes: maxBulkCodes(demo) };
+  }
+
+  @Public()
+  @Post('demo')
+  @HttpCode(200)
+  @RateLimitBucket('demo', DEMO_RATE_LIMIT)
+  // Above, so that it runs last: a refused request uses up none of the cap.
+  @UseGuards(DemoCapGuard)
+  @CookieRoute()
+  // Below, so that it runs first: without the demo nothing is asked for.
+  @UseGuards(DemoGuard)
+  @ApiOkResponse({ type: SignedInDto, description: 'Also sets the cookie' })
+  @ApiErrors({
+    400: 'The body is not JSON',
+    403: `No ${CSRF_HEADER} header`,
+    404: 'There is no demo here',
+    ...PARSER_ERRORS,
+    503: 'Not configured, or the database does not answer',
+  })
+  async demo(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<SignedInDto> {
+    const previous = refreshTokenOf(request.headers.cookie);
+    return answer(response, await this.signIn.signInToDemo(previous));
+  }
 
   @Public()
   @Post('google')

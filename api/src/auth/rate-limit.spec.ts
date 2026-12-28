@@ -42,6 +42,13 @@ class ProbeController {
   }
 
   @Public()
+  @RateLimitBucket('costly', { limit: 2, windowSec: 100 })
+  @Get('costly')
+  costly() {
+    return {};
+  }
+
+  @Public()
   @SkipRateLimit()
   @Get('probe')
   probe() {
@@ -157,6 +164,21 @@ describe('rate limit', () => {
       await get('/scrape', `Bearer guess-${i}`).expect(401);
     }
     await get('/scrape', 'Bearer guess-4').expect(429);
+  });
+
+  it('holds a route to a limit and a window of its own', async () => {
+    await get('/costly').expect(200);
+    await get('/costly').expect(200);
+    const refused = await get('/costly').expect(429);
+    expect(refused.headers['retry-after']).toBe('100');
+
+    // Past the window of the other routes, within that of this one.
+    time += 50_000;
+    await get('/costly').expect(429);
+    for (let i = 0; i < 3; i += 1) await get('/closed', token()).expect(200);
+
+    time += 50_000;
+    await get('/costly').expect(200);
   });
 
   it('never limits what is marked to be skipped', async () => {

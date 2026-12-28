@@ -37,10 +37,11 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | What a source has just answered (not a cached or a stale copy) is also written behind the request to tables of companies, certificates, licences and VAT status; a missing or empty field keeps the stored value (a company no longer a VAT payer does lose its number) and no row is deleted. Nothing reads these tables yet | [`company-store.e2e-spec.ts`](api/test/company-store.e2e-spec.ts), [`company-recorder.spec.ts`](api/src/companies/company-recorder.spec.ts) |
 | A contract test suite, which the mocks pass, checks the answers and failures of a source; adapters of another repository run it from the packed core | [`contract.spec.ts`](api/src/providers/contract.spec.ts), [write an adapter](#write-an-adapter) |
 | Sources from a module outside of the core are loaded by configuration alone and get the same layers as the mocks | [`plugins.spec.ts`](api/src/providers/plugins.spec.ts), [`plugin.e2e-spec.ts`](api/test/plugin.e2e-spec.ts), [plugins](#plugins) |
-| Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
+| Every route needs an access token (a JWT signed with `JWT_SECRET`, valid for 15 minutes) unless it is marked public; without the secret nobody gets in. Health checks are open, `/metrics` has its own static token, the API docs are not served in production, a demo aside | [`auth.spec.ts`](api/src/auth/auth.spec.ts), [`main.e2e-spec.ts`](api/test/main.e2e-spec.ts), [try it](#try-it) |
 | A client over its limit of requests gets `429` with `Retry-After`, guessing tokens included; security headers come with every answer, and CORS is open only to the listed origins | [`rate-limit.spec.ts`](api/src/auth/rate-limit.spec.ts), [`http.e2e-spec.ts`](api/test/http.e2e-spec.ts), [try it](#try-it) |
 | Every error has one body with the id of the request, and the API document describes the body of every status of every route | [`openapi.e2e-spec.ts`](api/test/openapi.e2e-spec.ts) |
 | With a Google client configured, an account of one organization domain signs in and gets an access token; the user is made at the first sign-in with the role `USER`; a disabled user is refused | [`sign-in.spec.ts`](api/src/auth/sign-in.spec.ts), [`google-verifier.spec.ts`](api/src/auth/google-verifier.spec.ts), [`google-sign-in.e2e-spec.ts`](api/test/google-sign-in.e2e-spec.ts), [sign in with Google](#sign-in-with-google) |
+| A public demo on the mocks lets any visitor in as a user of their own, without an account, and does not start next to a real source | [`demo-sign-in.e2e-spec.ts`](api/test/demo-sign-in.e2e-spec.ts), [`env.spec.ts`](api/src/config/env.spec.ts), [public demo](#public-demo) |
 | The sign-in also sets a refresh token in an `HttpOnly` cookie, valid for 7 days (30 from the sign-in at most) and replaced at every use; a used one coming back (beyond a 60 s allowance for a lost answer) ends every session of the user | [`refresh.e2e-spec.ts`](api/test/refresh.e2e-spec.ts), [sessions](#sessions) |
 | A list of up to 500 codes is looked up as a job with progress, at most two lookups at a time over all jobs; a company with old or incomplete data counts as failed, unless only an auxiliary source is at fault | [`bulk.service.spec.ts`](api/src/bulk/bulk.service.spec.ts), [`bulk.e2e-spec.ts`](api/test/bulk.e2e-spec.ts), [bulk search](#bulk-search) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
@@ -60,7 +61,7 @@ docker compose up
 
 The API starts on <http://localhost:3000>, with Swagger at [`/docs`](http://localhost:3000/docs), health checks at [`/health/live`](http://localhost:3000/health/live) and [`/health/ready`](http://localhost:3000/health/ready) (`/health` is the same as `ready`), and Prometheus metrics at [`/metrics`](http://localhost:3000/metrics).
 
-The health checks are open. `/metrics` takes `Authorization: Bearer <METRICS_TOKEN>`, everything else an access token. `/docs` and `/docs-json` are served only when `NODE_ENV` is not `production`, which it is when unset. For a demo on the mocks, `AUTH_DISABLED=true` turns all of this checking off; the service does not start with it in production or with `PLUGINS`.
+The health checks are open. `/metrics` takes `Authorization: Bearer <METRICS_TOKEN>`, everything else an access token. `/docs` and `/docs-json` are served only when `NODE_ENV` is not `production`, which it is when unset, or in a [public demo](#public-demo). For a demo on the mocks, `AUTH_DISABLED=true` turns all of this checking off; the service does not start with it in production or with `PLUGINS`.
 
 Each client may make 120 requests a minute (`RATE_LIMIT`, `RATE_LIMIT_WINDOW_SEC`), then gets `429` with `Retry-After`; requests with a wrong token count too, the health checks do not. `/metrics` has a count of its own with the same limit, so a flood elsewhere from the same address does not blind the monitoring. The count is kept in memory by each instance. A client is its address: behind a reverse proxy or a tunnel set `TRUST_PROXY` to the number of proxies or to their addresses, or all clients share one count. `X-Forwarded-For` is read only then, so with it set the service must not be reachable past the proxies.
 
@@ -171,6 +172,40 @@ Set `ALERT_WEBHOOK_URL=http://127.0.0.1:8080`, any `ALERT_WEBHOOK_SECRET` of 16 
 
 To let the database sleep, the heartbeat goes by the last operation the service happened to make, so a database which fails while the service is idle is noticed only at the next request or probe. Once an operation has failed, the heartbeat asks the database before each call, so the calls come back within a minute or two of the database, traffic or not.
 
+## Caching
+
+| What | How | The price |
+| --- | --- | --- |
+| Fresh answers | In memory, one entry for each source and code, up to 5000, the least recently used dropped. Each source says how long its answer is fresh (the mocks: 10 minutes). `?refresh=true` skips it | A change at the source is seen that much later; a restart empties it |
+| "No such company" | Cached like any answer, but only when the source has proven it | A company which appears is missed until the entry expires |
+| Failures, partial and `unknown` answers | Never cached | A broken source is asked again, so retries, limits and the circuit breaker have to protect it |
+| Identical requests at once | One call to the source, which all of them wait for (single-flight) | Within one process only |
+| Old data | The last complete answer is kept in Postgres and given, marked `stale`, when the source fails, for as long as the source allows (the mocks: a day); never for `our_fault` | The database keeps what was asked about; `?stale=false` for those who cannot take old data |
+
+There is no Redis. One instance serves a small team, so a shared cache would add a service to run and pay for and save nothing: what has to outlive a restart is in Postgres already. With several instances the cache, the single-flight, the rate limit and the bulk jobs would each be per instance; the cache is behind a [key-value interface](api/src/resilience/key-value-store.ts), the others are not.
+
+## Public demo
+
+`AUTH_DEMO_LOGIN=true` is for a deployment which anybody may try. It has nothing real to show: the service does not start with it unless every source in `PROVIDERS` is a built-in mock, `PLUGINS` is empty and `AUTH_DISABLED` is off.
+
+**A demo shares nothing with production**: give it a database, `JWT_SECRET` and `METRICS_TOKEN` of its own, and leave `ALERT_WEBHOOK_URL` and `HEARTBEAT_URL` empty or point them elsewhere. The check at startup sees none of this.
+
+- `POST /auth/demo` (with `X-Requested-With`, like the other sign-in routes) makes a new user with the role `USER` and answers like the sign-in with Google, cookie included. Nobody sees the bulk jobs of another visitor. Without the setting the route is `404`.
+- The user has an address in `@demo.invalid`, which no Google account can have. Users older than 30 days, the longest a session lasts, are removed at the next demo sign-in. With the setting off again they are refused and their sessions end.
+- Access tokens of a demo are signed with a key derived from `JWT_SECRET`, so a deployment which is not a demo does not take them, also with the same secret.
+- All addresses together may sign in 100 times an hour (counted in memory), and a bulk search takes 50 codes, not 500.
+- One address may sign in 10 times an hour. Behind a proxy set `TRUST_PROXY` (and `REAL_IP_FROM` for `web`), or all visitors share those 10.
+- The sign-in page gets a demo button and a warning not to enter real codes; no Google client is needed.
+- The API docs are served also in production: `/docs` on the api, `/api/docs` through `web`.
+
+A token for "Authorize" in the docs, valid for 15 minutes (`/api` only through `web`):
+
+```bash
+curl -s -X POST -H 'X-Requested-With: curl' https://demo.example.com/api/auth/demo
+```
+
+Take `accessToken` from the answer, or run `POST /auth/demo` in the docs themselves.
+
 ## Sign in with Google
 
 Create an OAuth client of the type "Web application" in Google Cloud (user type **Internal**), and set in `api/.env`:
@@ -207,7 +242,7 @@ A token is good for one use: when a used one comes back, somebody has a copy, so
 
 ## Bulk search
 
-`POST /bulk` takes `{ "codes": ["12345678", "1234567890"] }` and answers `202 { "id", "total" }`. Codes are trimmed and looked up once each; a list may hold 1 to 500, and one wrong code rejects it all with `400`, which names the positions and not the values. The codes go in the body only, as a tax number must not end up in a URL or a log.
+`POST /bulk` takes `{ "codes": ["12345678", "1234567890"] }` and answers `202 { "id", "total" }`. Codes are trimmed and looked up once each; a list may hold 1 to 500 (50 in a [public demo](#public-demo)), and one wrong code rejects it all with `400`, which names the positions and not the values. The codes go in the body only, as a tax number must not end up in a URL or a log.
 
 `GET /bulk/{id}` answers `{ "id", "total", "done", "state", "results" }`, `state` being `running` or `finished`. There is one result for each code looked up so far, in the order of the request:
 

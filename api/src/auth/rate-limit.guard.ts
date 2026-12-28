@@ -10,7 +10,10 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import type { Env } from '../config/env.js';
-import { RATE_LIMIT_BUCKET } from './rate-limit-bucket.decorator.js';
+import {
+  type Bucket,
+  RATE_LIMIT_BUCKET,
+} from './rate-limit-bucket.decorator.js';
 import { SKIPS_RATE_LIMIT } from './skip-rate-limit.decorator.js';
 
 /** The address in an `X-Forwarded-For` entry: some proxies add the port. */
@@ -87,11 +90,15 @@ export class RateLimitGuard implements CanActivate {
 
     const http = context.switchToHttp();
     const request = http.getRequest<Request>();
-    const bucket = this.reflector.getAllAndOverride<string | undefined>(
+    const bucket = this.reflector.getAllAndOverride<Bucket | undefined>(
       RATE_LIMIT_BUCKET,
       [context.getHandler(), context.getClass()],
     );
-    const client = `${bucket ?? ''} ${clientOf(
+    const limit = bucket?.limit ?? this.limit;
+    const windowMs = bucket?.windowSec
+      ? bucket.windowSec * 1000
+      : this.windowMs;
+    const client = `${bucket?.name ?? ''} ${clientOf(
       request.ip ?? '',
       request.socket.remoteAddress ?? '',
     )}`;
@@ -100,11 +107,11 @@ export class RateLimitGuard implements CanActivate {
 
     let window = this.windows.get(client);
     if (!window || now >= window.endsAt) {
-      window = { requests: 0, endsAt: now + this.windowMs };
+      window = { requests: 0, endsAt: now + windowMs };
       this.windows.set(client, window);
     }
     window.requests += 1;
-    if (window.requests <= this.limit) return true;
+    if (window.requests <= limit) return true;
 
     http
       .getResponse<Response>()

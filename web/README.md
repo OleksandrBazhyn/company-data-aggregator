@@ -21,6 +21,8 @@ Open <http://localhost:5173>. The dev server passes `/api/*` to `http://localhos
 
 ## Sign-in
 
+With `AUTH_DEMO_LOGIN=true` in the API (see [public demo](../README.md#public-demo)) the sign-in page also has a demo button, and the pages warn not to enter real codes. No Google client is needed for it.
+
 Sign-in does not work against an API with `AUTH_DISABLED=true`: there `/auth/me` has no user and answers `401`.
 
 The access token is kept in memory only. The refresh token is in an `HttpOnly` cookie, which the page trades for a new access token on load and when a request is answered with `401`; the request is then repeated once. A refresh which gets no answer (network, timeout, `5xx`) is tried once more at once, as the API accepts the same token again for 60 s. Tabs take turns at this with Web Locks, as a token which comes back after its successor was used ends every session of the user. Signing out, and the API ending the session, reach the other tabs at once. Without a session the page asks Google to sign in by itself, which works while the browser has a single Google session that has approved the application; it does not happen after signing out, or right after the API has ended the session. "Вийти" ends the session in the API, and says so if it could not.

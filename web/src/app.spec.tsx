@@ -54,6 +54,7 @@ function fakeApi({
   const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(
     async (path, init) => {
       if (path === '/api/auth/google') return google(init);
+      if (path === '/api/auth/methods') return json({ demo: false });
       if (path === '/api/auth/me') return me(init);
       if (path === '/api/auth/refresh') return refresh(init);
       if (path === '/api/auth/logout') return logout(init);
@@ -139,6 +140,7 @@ test.each(['/', '/login', '/nowhere'])(
     expect(window.location.pathname).toBe('/login');
     expect(fetch.mock.calls.map(([called]) => called)).toEqual([
       '/api/auth/refresh',
+      '/api/auth/methods',
     ]);
   },
 );
