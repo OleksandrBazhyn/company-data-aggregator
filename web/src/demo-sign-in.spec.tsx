@@ -21,6 +21,22 @@ const visitor = {
 const json = (body: unknown, status = 200, headers?: HeadersInit) =>
   new Response(JSON.stringify(body), { status, headers });
 
+const company = (edrpou: string) => ({
+  edrpou,
+  name: 'Demo-company',
+  vat: null,
+  licenses: [],
+  modules: [],
+  certificates: [],
+  sources: {
+    registry: {
+      status: 'found',
+      origin: 'live',
+      fetchedAt: '2026-12-23T11:10:00.000Z',
+    },
+  },
+});
+
 let demo: () => Response;
 let signIn: () => Response;
 let calls: { path: string; init?: RequestInit }[];
@@ -36,6 +52,9 @@ beforeEach(() => {
     if (path === '/api/auth/demo') return signIn();
     if (path === '/api/auth/me') return json(visitor);
     if (path === '/api/bulk') return json([]);
+    if (path.startsWith('/api/companies/')) {
+      return json(company(path.slice('/api/companies/'.length)));
+    }
     throw new Error(`Unexpected request: ${path}`);
   });
   window.history.pushState(null, '', '/');
@@ -156,4 +175,62 @@ test('keeps the demo warning when the question would fail after sign-in', async 
 
   expect(await screen.findByText('Демо-користувач')).toBeDefined();
   expect(warning()).not.toBeNull();
+});
+
+const repository = () =>
+  screen.getByRole('link', { name: 'Код на GitHub' }).getAttribute('href');
+
+test('says on the sign-in page what the service does and what to try', async () => {
+  open();
+  await button();
+
+  expect(screen.getByText(/з кількох ненадійних джерел/)).toBeDefined();
+  expect(warning()).not.toBeNull();
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(repository()).toBe(
+    'https://github.com/OleksandrBazhyn/company-data-aggregator',
+  );
+});
+
+test('neither lists things to try nor links the code outside the demo', async () => {
+  demo = () => json({ demo: false, maxBulkCodes: 500 });
+  open();
+  await screen.findByText(/VITE_GOOGLE_CLIENT_ID/);
+
+  expect(screen.queryByRole('list')).toBeNull();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+test.each(['12345678', '11111111'])(
+  'searches the example code %s on a click',
+  async (code) => {
+    open();
+    fireEvent.click(await button());
+    fireEvent.click(await screen.findByRole('button', { name: code }));
+
+    await screen.findByRole('heading', { name: 'Demo-company' });
+    expect(calls.map(({ path }) => path)).toContain(`/api/companies/${code}`);
+    expect(
+      screen.getByRole<HTMLInputElement>('textbox', { name: 'Код компанії' })
+        .value,
+    ).toBe(code);
+    expect(window.location.href).not.toContain(code);
+    expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
+  },
+);
+
+test('offers no example which breaks the mocks', async () => {
+  open();
+  fireEvent.click(await button());
+  await screen.findByRole('button', { name: '12345678' });
+
+  expect(screen.queryByRole('button', { name: '99999999' })).toBeNull();
+});
+
+test('gives the whole name of a user which the header may cut', async () => {
+  open();
+  fireEvent.click(await button());
+
+  const name = await screen.findByText('Демо-користувач');
+  expect(name.title).toBe('Демо-користувач');
 });

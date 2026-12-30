@@ -676,3 +676,37 @@ test('doubts only the support partner when it is stale', async () => {
   expect(text('Сертифікати')).not.toContain('можуть бути');
   expect(text('ПДВ')).not.toContain('можуть бути');
 });
+
+test('says what to type before a search and offers no examples', async () => {
+  await open();
+
+  expect(screen.getByText(/Введіть код компанії/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: '12345678' })).toBeNull();
+
+  search('12345678');
+
+  await screen.findByRole('heading', { name: 'Demo-company' });
+  expect(screen.queryByText(/Введіть код компанії/)).toBeNull();
+});
+
+test.each(['Ліцензії', 'Сертифікати'])(
+  'keeps the table semantics of "%s" when a phone restyles it',
+  async (name) => {
+    await show();
+
+    const table = within(section(name)).getByRole('table');
+    const roles = (selector: string) => [
+      ...new Set(
+        [...table.querySelectorAll(selector)].map((e) =>
+          e.getAttribute('role'),
+        ),
+      ),
+    ];
+
+    expect(table.getAttribute('role')).toBe('table');
+    expect(roles('thead, tbody')).toEqual(['rowgroup']);
+    expect(roles('tr')).toEqual(['row']);
+    expect(roles('th')).toEqual(['columnheader']);
+    expect(roles('td')).toEqual(['cell']);
+  },
+);

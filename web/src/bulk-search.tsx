@@ -23,9 +23,7 @@ import {
 } from './messages.js';
 import { useSession } from './session.js';
 import { useUserId } from './shell.js';
-
-const BUTTON =
-  'cursor-pointer rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:cursor-default disabled:opacity-50';
+import { Badge, Button, Card, Spinner } from './ui.js';
 
 const POLL_MS = 2000;
 
@@ -200,14 +198,13 @@ export function BulkSearch() {
     job?.results.filter((r) => r.outcome === outcome).length;
   const instead = start.data?.id === id ? start.data?.instead : undefined;
   const removal = id !== undefined && !gone && (running || job) && (
-    <button
+    <Button
       type="button"
-      className={BUTTON}
       disabled={remove.isPending}
       onClick={() => remove.mutate(id)}
     >
       {running ? 'Скасувати' : 'Прибрати результати'}
-    </button>
+    </Button>
   );
 
   return (
@@ -215,36 +212,44 @@ export function BulkSearch() {
       <h2 className="text-xl font-semibold">Масовий пошук</h2>
 
       {!running && (
-        <details className="mt-2" open={id === undefined || gone || typed}>
-          <summary className="cursor-pointer">Новий пошук</summary>
-          <form
-            className="mt-2 flex flex-col items-start gap-2"
-            onSubmit={submit}
-          >
-            <label className="flex w-full max-w-md flex-col text-sm">
-              Коди компаній
-              {/* Autocomplete would keep tax numbers in the browser. */}
-              <textarea
-                className="rounded border border-slate-300 px-2 py-1 text-base"
-                rows={8}
-                autoComplete="off"
-                spellCheck={false}
-                value={input}
-                onChange={(event) => {
-                  setInput(event.target.value);
-                  setTyped(true);
-                }}
-              />
-            </label>
-            <p className="text-sm text-slate-500">
-              До {max} кодів: з нового рядка, через пробіл, кому чи
-              крапку з комою.
-            </p>
-            <button type="submit" className={BUTTON} disabled={start.isPending}>
-              Шукати всі
-            </button>
-          </form>
-        </details>
+        <Card className="mt-3">
+          <details open={id === undefined || gone || typed}>
+            <summary className="cursor-pointer font-medium">
+              Новий пошук
+            </summary>
+            <form
+              className="mt-3 flex flex-col items-start gap-2"
+              onSubmit={submit}
+            >
+              <label className="flex w-full max-w-md flex-col gap-1 text-sm font-medium">
+                Коди компаній
+                {/* Autocomplete would keep tax numbers in the browser. */}
+                <textarea
+                  className="rounded-md border border-slate-300 px-3 py-2 font-mono text-base font-normal"
+                  rows={8}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={input}
+                  onChange={(event) => {
+                    setInput(event.target.value);
+                    setTyped(true);
+                  }}
+                />
+              </label>
+              <p className="text-sm text-slate-500">
+                До {max} кодів: з нового рядка, через пробіл, кому чи крапку з
+                комою.
+              </p>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={start.isPending}
+              >
+                Шукати всі
+              </Button>
+            </form>
+          </details>
+        </Card>
       )}
 
       {invalid && (
@@ -272,17 +277,14 @@ export function BulkSearch() {
           <p role="alert" className="text-red-700">
             {requestFailure(kept.error)}
           </p>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => void kept.refetch()}
-          >
+          <Button type="button" onClick={() => void kept.refetch()}>
             Повторити запит
-          </button>
+          </Button>
         </div>
       )}
       {(kept.isLoading || (id !== undefined && progress.isLoading)) && (
-        <p role="status" className="mt-2">
+        <p role="status" className="mt-2 text-slate-600">
+          <Spinner />
           Завантажуємо…
         </p>
       )}
@@ -302,55 +304,60 @@ export function BulkSearch() {
 
       {job && (
         <section aria-label="Результати" className="mt-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <p role="status">
-              {running
-                ? 'Шукаємо'
-                : job.state === 'finished'
-                  ? 'Пошук завершено'
-                  : 'Пошук перервано'}
-              : {job.done} / {job.total}
-            </p>
-            <progress
-              aria-label="Перевірено кодів"
-              value={job.done}
-              max={job.total}
-            />
-            {removal}
-            {job.state === 'finished' && failed.length > 0 && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={start.isPending}
-                onClick={() =>
-                  start.mutate({ codes: failed.map((r) => r.code) })
-                }
-              >
-                Повторити невдалі ({failed.length})
-              </button>
-            )}
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-4">
-            <span>Знайдено: {count('ok')}</span>
-            <span>Не знайдено: {count('not_found')}</span>
-            <span>Невдалі: {failed.length}</span>
-            <label className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={onlyFailed}
-                onChange={(event) => setOnlyFailed(event.target.checked)}
+          <Card>
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="status" className="font-medium">
+                {running && <Spinner />}
+                {running
+                  ? 'Шукаємо'
+                  : job.state === 'finished'
+                    ? 'Пошук завершено'
+                    : 'Пошук перервано'}
+                : {job.done} / {job.total}
+              </p>
+              <progress
+                aria-label="Перевірено кодів"
+                value={job.done}
+                max={job.total}
+                className="h-2 grow basis-40 appearance-none forced-colors:appearance-auto overflow-hidden rounded-full bg-slate-200 [&::-moz-progress-bar]:bg-blue-700 [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:bg-blue-700"
               />
-              Лише невдалі
-            </label>
-          </div>
-          {onlyFailed && failed.length === 0 ? (
-            <p className="mt-2">Серед отриманих відповідей невдалих немає.</p>
-          ) : (
-            <BulkResults
-              results={onlyFailed ? failed : job.results}
-              onOpen={open}
-            />
-          )}
+              {removal}
+              {job.state === 'finished' && failed.length > 0 && (
+                <Button
+                  type="button"
+                  disabled={start.isPending}
+                  onClick={() =>
+                    start.mutate({ codes: failed.map((r) => r.code) })
+                  }
+                >
+                  Повторити невдалі ({failed.length})
+                </Button>
+              )}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <Badge tone="green">Знайдено: {count('ok')}</Badge>
+              <Badge tone="grey">Не знайдено: {count('not_found')}</Badge>
+              <Badge tone={failed.length ? 'red' : 'grey'}>
+                Невдалі: {failed.length}
+              </Badge>
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={onlyFailed}
+                  onChange={(event) => setOnlyFailed(event.target.checked)}
+                />
+                Лише невдалі
+              </label>
+            </div>
+            {onlyFailed && failed.length === 0 ? (
+              <p className="mt-2">Серед отриманих відповідей невдалих немає.</p>
+            ) : (
+              <BulkResults
+                results={onlyFailed ? failed : job.results}
+                onOpen={open}
+              />
+            )}
+          </Card>
         </section>
       )}
     </>

@@ -5,9 +5,10 @@ import { asUser, type User } from './api.js';
 import { DemoWarning, useSignInOptions } from './demo.js';
 import { requestFailure, SIGN_OUT_FAILED } from './messages.js';
 import { useSession } from './session.js';
+import { Button, Mark } from './ui.js';
 
 const tab = ({ isActive }: { isActive: boolean }) =>
-  isActive ? 'font-semibold underline' : 'text-slate-600 hover:underline';
+  `rounded-md px-3 py-1.5 ${isActive ? 'bg-blue-50 font-semibold text-blue-800' : 'text-slate-600 hover:bg-slate-100'}`;
 
 /** The id by which the pages inside the shell key their data. */
 export const useUserId = () => useOutletContext<string>();
@@ -36,10 +37,13 @@ function Frame({ signedIn }: { signedIn: User }) {
 
   return (
     <>
-      <header className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-          <h1 className="font-semibold">Company Data Aggregator</h1>
-          <nav aria-label="Розділи" className="flex gap-4">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+          <h1 className="flex items-center gap-2 font-semibold">
+            <Mark />
+            Company Data Aggregator
+          </h1>
+          <nav aria-label="Розділи" className="flex gap-1 text-sm">
             <NavLink to="/" end className={tab}>
               Пошук компанії
             </NavLink>
@@ -47,20 +51,24 @@ function Frame({ signedIn }: { signedIn: User }) {
               Масовий пошук
             </NavLink>
           </nav>
-        </div>
-        <div className="flex items-center gap-3">
-          <span>{user.name ?? user.email}</span>
-          <button
-            type="button"
-            className="cursor-pointer rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:cursor-default disabled:opacity-50"
-            disabled={leaving.isPending}
-            onClick={() => leaving.mutate()}
-          >
-            Вийти
-          </button>
+          <div className="ml-auto flex min-w-0 items-center gap-3 text-sm">
+            <span
+              className="min-w-0 truncate text-slate-600"
+              title={user.name ?? user.email}
+            >
+              {user.name ?? user.email}
+            </span>
+            <Button
+              type="button"
+              disabled={leaving.isPending}
+              onClick={() => leaving.mutate()}
+            >
+              Вийти
+            </Button>
+          </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="mx-auto max-w-6xl px-4 py-6">
         {options.data?.demo && (
           <div className="mb-4">
             <DemoWarning />
