@@ -61,3 +61,12 @@ api/plugins/
 .forbidden-words
 .claude/settings.local.json
 .claude/worktrees/
+
+# Working notes, kept outside this repository
+CLAUDE.md
+api/CLAUDE.md
+.claude/agents/
+.claude/skills/
+docs/requirements.md
+docs/plan.md
+docs/private-repo-brief.md

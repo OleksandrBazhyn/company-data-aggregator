@@ -1,5 +1,5 @@
 ## Task
-<!-- ID and title from docs/plan.md. Depends on: PR #… or "—". -->
+<!-- ID and title of the task. Depends on: PR #… or "—". -->
 
 ## What and why
 <!-- 3–7 bullets, each with its source: D-x, FR-x or file:line. -->

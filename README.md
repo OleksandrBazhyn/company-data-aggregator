@@ -4,7 +4,7 @@ External sources can hold good data and still be hard to reach: they are slow, t
 
 The domain: look a company up by its registry code and get its certificates, licences and VAT status in one answer, from however many sources are enabled. This repository contains the core and mock sources with fictional data. Adapters for real sources will live in a private repository and are loaded as [plugins](#plugins).
 
-It is a rewrite of an earlier service of mine. AI agents do the work task by task against a written [plan](docs/plan.md), [decision log](docs/decisions.md) and [rules](CLAUDE.md) (in Ukrainian); I approve and merge every pull request, and `main` only accepts pull requests with green CI.
+AI agents do the work task by task against a written [decision log](docs/decisions.md) (in Ukrainian); I approve and merge every pull request, and `main` only accepts pull requests with green CI.
 
 ## What works today
 
@@ -46,7 +46,7 @@ It is a rewrite of an earlier service of mine. AI agents do the work task by tas
 | A list of up to 500 codes is looked up as a job with progress, at most two lookups at a time over all jobs; a company with old or incomplete data counts as failed, unless only an auxiliary source is at fault | [`bulk.service.spec.ts`](api/src/bulk/bulk.service.spec.ts), [`bulk.e2e-spec.ts`](api/test/bulk.e2e-spec.ts), [bulk search](#bulk-search) |
 | The mock sources can be broken on purpose | [`mock.provider.spec.ts`](api/src/providers/mock.provider.spec.ts), [break a source](#break-a-source) |
 
-**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles. The order of work is in the [plan](docs/plan.md).
+**Not there yet:** a receiver of the alerts, a monitor of the heartbeat, password login, permissions of the roles.
 
 **[Live demo](#public-demo)** on made-up data.
 
