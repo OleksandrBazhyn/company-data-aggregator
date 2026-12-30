@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Blocks added lines that name the employer or real data sources (see CLAUDE.md, D-2).
+# Blocks added lines that name the employer or real data sources (see D-2).
 words="$(git rev-parse --show-toplevel)/.forbidden-words"
 
 if [[ ! -s "$words" ]]; then
