@@ -17,5 +17,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: './src/test-setup.ts',
+    // Above the wait for an element, so that its own error is the one shown.
+    testTimeout: 20_000,
   },
 });

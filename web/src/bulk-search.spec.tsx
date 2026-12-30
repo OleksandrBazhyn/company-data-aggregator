@@ -893,3 +893,20 @@ test('says what of a found company may be missing', async () => {
   expect(shown).not.toContain('невідомий:');
   expect(shown).not.toContain('Контакти');
 });
+
+test('keeps the table semantics of the results on a phone', async () => {
+  await openWith(progress([ok('12345678'), absent('00012345')]));
+
+  const table = screen.getByRole('table');
+  const roles = (selector: string) => [
+    ...new Set(
+      [...table.querySelectorAll(selector)].map((e) => e.getAttribute('role')),
+    ),
+  ];
+
+  expect(table.getAttribute('role')).toBe('table');
+  expect(roles('thead, tbody')).toEqual(['rowgroup']);
+  expect(roles('tr')).toEqual(['row']);
+  expect(roles('th')).toEqual(['columnheader']);
+  expect(roles('td')).toEqual(['cell']);
+});

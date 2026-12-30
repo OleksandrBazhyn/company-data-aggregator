@@ -8,6 +8,7 @@ import { LoginPage } from './login-page.js';
 import { SessionProvider, useSession } from './session.js';
 import { Shell } from './shell.js';
 import { SlowHint } from './slow-hint.js';
+import { Spinner } from './ui.js';
 
 export function App({ googleClientId }: { googleClientId?: string }) {
   const [queries] = useState(
@@ -35,7 +36,8 @@ function Pages({ googleClientId }: { googleClientId?: string }) {
   // No page yet: the sign-in page would have Google prompt the user.
   if (restoring) {
     return (
-      <p role="status" className="px-4 py-24 text-center">
+      <p role="status" className="px-4 py-24 text-center text-slate-600">
+        <Spinner />
         Відновлюємо сесію…
         <SlowHint />
       </p>

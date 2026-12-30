@@ -1,8 +1,9 @@
 import { type ReactNode, useId } from 'react';
 
 import type { Category, Company, SourceState } from './company.js';
-import { CATEGORY, date, STATUS, STATUS_COLOR } from './labels.js';
+import { CATEGORY, date, STATUS, STATUS_TONE } from './labels.js';
 import { sourceReason } from './messages.js';
+import { Badge, Card, type Tone } from './ui.js';
 
 const LICENSE_TYPE: Record<string, string> = {
   LOCAL: 'Локальна',
@@ -54,6 +55,63 @@ function problem({ status, origin }: SourceState): string | undefined {
   return 'стан даних невідомий';
 }
 
+const DOT: Record<Tone, string> = {
+  green: 'bg-green-600',
+  blue: 'bg-blue-600',
+  amber: 'bg-amber-500',
+  orange: 'bg-orange-500',
+  red: 'bg-red-600',
+  grey: 'bg-slate-400',
+};
+
+const ORIGIN_TONE: Record<string, Tone> = {
+  live: 'green',
+  cache: 'blue',
+  stale: 'amber',
+  partial: 'orange',
+};
+
+function tone(state: SourceState): Tone {
+  if (state.status === 'failed') return 'red';
+  if (state.status === 'found') {
+    return ORIGIN_TONE[state.origin ?? ''] ?? 'amber';
+  }
+  return 'grey';
+}
+
+function SourceCard({ name, state }: { name: string; state: SourceState }) {
+  const why = explanation(state);
+  return (
+    <li
+      className={`flex min-w-0 flex-col items-start gap-2 rounded-lg border bg-white p-3 text-sm ${problem(state) && !partnerUnknown(state) ? 'border-amber-300' : 'border-slate-200'}`}
+    >
+      <p className="flex items-center gap-2 font-semibold break-all">
+        <span
+          aria-hidden="true"
+          className={`size-2.5 shrink-0 rounded-full ${DOT[tone(state)]}`}
+        />
+        {name}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span>{SOURCE_STATUS[state.status] ?? state.status}</span>
+        {state.origin && (
+          <Badge tone={tone(state)}>
+            {ORIGIN[state.origin] ?? state.origin}
+          </Badge>
+        )}
+      </div>
+      <p className="text-slate-500">Отримано: {time(state.fetchedAt)}</p>
+      {why && <p className="text-slate-700">{why}</p>}
+    </li>
+  );
+}
+
+function Status({ value }: { value: string }) {
+  return (
+    <Badge tone={STATUS_TONE[value] ?? 'grey'}>{STATUS[value] ?? value}</Badge>
+  );
+}
+
 /**
  * A source which does not say what it is without puts every category in doubt:
  * the API does not tell what a failed one would have given.
@@ -85,11 +143,13 @@ function explanation({ unavailable, error, errorClass }: SourceState): string {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="mt-5">
-      <h3 id={id} className="mb-1 font-semibold">
-        {title}
-      </h3>
-      {children}
+    <section aria-labelledby={id} className="mt-4">
+      <Card>
+        <h3 id={id} className="mb-3 font-semibold">
+          {title}
+        </h3>
+        {children}
+      </Card>
     </section>
   );
 }
@@ -97,17 +157,17 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm [&_td]:border-t [&_td]:border-slate-200 [&_td]:py-1 [&_td]:pr-3 [&_td]:align-top [&_th]:pr-3 [&_th]:font-normal [&_th]:text-slate-500">
-        <thead>
-          <tr>
+      <table role="table" className="data-table">
+        <thead role="rowgroup">
+          <tr role="row">
             {head.map((title) => (
-              <th key={title} scope="col">
+              <th role="columnheader" key={title} scope="col">
                 {title}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        <tbody role="rowgroup">{children}</tbody>
       </table>
     </div>
   );
@@ -115,7 +175,7 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
 
 function Doubt({ what = 'Дані' }: { what?: string }) {
   return (
-    <p className="text-sm text-amber-800">
+    <p className="mb-2 text-sm text-amber-800">
       {what} можуть бути неповними або застарілими.
     </p>
   );
@@ -148,6 +208,25 @@ function ListSection({
   );
 }
 
+function SourceList({ sources }: { sources: [string, SourceState][] }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="mt-4">
+      <h3 id={id} className="font-semibold">
+        Джерела
+      </h3>
+      <p className="mb-2 text-sm text-slate-600">
+        Кожне відповідає окремо: звідки дані й наскільки вони свіжі.
+      </p>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {sources.map(([name, state]) => (
+          <SourceCard key={name} name={name} state={state} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function CompanyView({ company }: { company: Company }) {
   const { vat, licenses, modules, certificates } = company;
   const sources = Object.entries(company.sources);
@@ -156,12 +235,14 @@ export function CompanyView({ company }: { company: Company }) {
     return found ? [`${name}: ${found}`] : [];
   });
 
+  const vatId = useId();
+
   return (
     <article className="mt-4">
       {problems.length > 0 && (
         <div
           role="alert"
-          className="mb-3 rounded border border-amber-400 bg-amber-50 px-3 py-2 text-amber-900"
+          className="mb-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900"
         >
           <p className="font-semibold">
             Увага: відповідь може бути неповною або застарілою.
@@ -173,54 +254,49 @@ export function CompanyView({ company }: { company: Company }) {
           </ul>
         </div>
       )}
-      <h2 className="text-xl font-semibold">
-        {company.name || 'Назва невідома'}
-      </h2>
-      <p>
-        Код: <span>{company.edrpou}</span>
-      </p>
-      <p>Партнер супроводу: {company.supportPartner || 'невідомо'}</p>
-      {company.supportPartner && doubtful(company, 'supportPartner') && (
-        <Doubt what="Дані про партнера" />
-      )}
-
-      <Section title="Джерела">
-        <Table
-          head={['Джерело', 'Стан', 'Походження', 'Отримано', 'Пояснення']}
-        >
-          {sources.map(([name, state]) => (
-            <tr key={name} className={problem(state) && 'bg-amber-50'}>
-              <td>{name}</td>
-              <td>{SOURCE_STATUS[state.status] ?? state.status}</td>
-              <td>
-                {state.origin ? (ORIGIN[state.origin] ?? state.origin) : '—'}
-              </td>
-              <td>{time(state.fetchedAt)}</td>
-              <td>{explanation(state)}</td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
-
-      <Section title="ПДВ">
-        {vat ? (
-          <>
-            {doubtful(company, 'vat') && <Doubt />}
-            <p>
-              {vat.isPayer ? 'Платник ПДВ' : 'Не платник ПДВ'}
-              {vat.vatNumber && `, номер ${vat.vatNumber}`}
-              {vat.registrationDate &&
-                `, зареєстрований ${date(vat.registrationDate)}`}
-            </p>
-          </>
-        ) : (
-          <p>
-            {doubtful(company, 'vat')
-              ? 'Невідомо: не всі дані отримано з джерел.'
-              : 'Джерела не повідомили статус ПДВ.'}
+      <Card className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-semibold break-words">
+            {company.name || 'Назва невідома'}
+          </h2>
+          <p className="text-slate-600">
+            Код: <span className="font-mono">{company.edrpou}</span>
           </p>
-        )}
-      </Section>
+          <p className="text-slate-600">
+            Партнер супроводу: {company.supportPartner || 'невідомо'}
+          </p>
+          {company.supportPartner && doubtful(company, 'supportPartner') && (
+            <Doubt what="Дані про партнера" />
+          )}
+        </div>
+        <section aria-labelledby={vatId} className="text-sm sm:text-right">
+          <h3 id={vatId} className="mb-1 text-xs font-medium text-slate-500">
+            ПДВ
+          </h3>
+          {vat ? (
+            <>
+              {doubtful(company, 'vat') && <Doubt />}
+              <Badge tone={vat.isPayer ? 'green' : 'grey'}>
+                {vat.isPayer ? 'Платник ПДВ' : 'Не платник ПДВ'}
+              </Badge>
+              {vat.vatNumber && <p className="mt-1">номер {vat.vatNumber}</p>}
+              {vat.registrationDate && (
+                <p className="text-slate-500">
+                  зареєстрований {date(vat.registrationDate)}
+                </p>
+              )}
+            </>
+          ) : (
+            <p>
+              {doubtful(company, 'vat')
+                ? 'Невідомо: не всі дані отримано з джерел.'
+                : 'Джерела не повідомили статус ПДВ.'}
+            </p>
+          )}
+        </section>
+      </Card>
+
+      <SourceList sources={sources} />
 
       <ListSection
         title="Модулі"
@@ -228,17 +304,18 @@ export function CompanyView({ company }: { company: Company }) {
         count={modules.length}
         doubt={doubtful(company, 'licenses')}
       >
-        <Table head={['Модуль', 'Статус', 'Діє до']}>
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {modules.map((m) => (
-            <tr key={m.name}>
-              <td>{m.name}</td>
-              <td className={STATUS_COLOR[m.status]}>
-                {STATUS[m.status] ?? m.status}
-              </td>
-              <td>{date(m.expiresAt)}</td>
-            </tr>
+            <li
+              key={m.name}
+              className="flex flex-col items-start gap-1 rounded-md border border-slate-200 p-3 text-sm"
+            >
+              <span className="font-medium break-all">{m.name}</span>
+              <Status value={m.status} />
+              <span className="text-slate-500">до {date(m.expiresAt)}</span>
+            </li>
           ))}
-        </Table>
+        </ul>
       </ListSection>
 
       <ListSection
@@ -251,12 +328,24 @@ export function CompanyView({ company }: { company: Company }) {
           head={['Ліцензія', 'Тип', 'Партнер', 'Видана', 'Модулі (діють до)']}
         >
           {licenses.map((license, index) => (
-            <tr key={index}>
-              <td>{license.externalId}</td>
-              <td>{LICENSE_TYPE[license.type] ?? license.type}</td>
-              <td>{license.dealerName || '—'}</td>
-              <td>{date(license.issuedAt)}</td>
-              <td>
+            <tr role="row" key={index}>
+              <td
+                role="cell"
+                data-label="Ліцензія"
+                className="font-mono break-all"
+              >
+                {license.externalId}
+              </td>
+              <td role="cell" data-label="Тип">
+                {LICENSE_TYPE[license.type] ?? license.type}
+              </td>
+              <td role="cell" data-label="Партнер">
+                {license.dealerName || '—'}
+              </td>
+              <td role="cell" data-label="Видана">
+                {date(license.issuedAt)}
+              </td>
+              <td role="cell" data-label="Модулі (діють до)">
                 {license.modules
                   .map((m) => `${m.name} (${date(m.expiresAt)})`)
                   .join(', ')}
@@ -277,32 +366,45 @@ export function CompanyView({ company }: { company: Company }) {
           head={[
             'Статус',
             'Власник',
-            'Тип',
-            'Призначення',
-            'Діє з',
-            'Діє до',
-            'Носій',
+            'Тип і призначення',
+            'Строк дії',
+            'Носій і серійний номер',
             'Контакти',
-            'Серійний номер',
           ]}
         >
           {certificates.map((c, index) => (
-            <tr key={index}>
-              <td className={STATUS_COLOR[c.status]}>
-                {STATUS[c.status] ?? c.status}
+            <tr role="row" key={index}>
+              <td role="cell" data-label="Статус">
+                <Status value={c.status} />
               </td>
-              <td>{c.name}</td>
-              <td>{c.type}</td>
-              <td>{KEY_PURPOSE[c.crypt] ?? c.crypt}</td>
-              <td>{date(c.startDate)}</td>
-              <td>{date(c.endDate)}</td>
-              <td>{c.storageType || '—'}</td>
-              <td>
+              <td role="cell" data-label="Власник" className="font-medium">
+                {c.name}
+              </td>
+              <td role="cell" data-label="Тип і призначення">
+                <div>{c.type}</div>
+                <div className="text-slate-500">
+                  {KEY_PURPOSE[c.crypt] ?? c.crypt}
+                </div>
+              </td>
+              <td
+                role="cell"
+                data-label="Строк дії"
+                className="lg:whitespace-nowrap"
+              >
+                <div>з {date(c.startDate)}</div>
+                <div>до {date(c.endDate)}</div>
+              </td>
+              <td role="cell" data-label="Носій і серійний номер">
+                <div>{c.storageType || '—'}</div>
+                <div className="font-mono text-xs break-all text-slate-500 lg:min-w-40">
+                  {c.serial}
+                </div>
+              </td>
+              <td role="cell" data-label="Контакти" className="lg:min-w-48">
                 {[c.phone, c.email, c.city, c.address]
                   .filter(Boolean)
                   .join(', ') || '—'}
               </td>
-              <td className="break-all">{c.serial}</td>
             </tr>
           ))}
         </Table>

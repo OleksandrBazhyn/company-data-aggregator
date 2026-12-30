@@ -1,1 +1,49 @@
 @import 'tailwindcss';
+
+@layer base {
+  body {
+    @apply bg-slate-100 text-slate-900;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-blue-600;
+  }
+}
+
+/* A table on wide screens, a stack of cards on narrow ones. */
+@layer components {
+  .data-table {
+    @apply w-full text-left text-sm;
+
+    th {
+      @apply border-b border-slate-200 pr-4 pb-2 align-bottom text-xs font-medium text-slate-500;
+    }
+    td {
+      @apply border-b border-slate-100 py-3 pr-4 align-top break-words;
+    }
+    tbody tr:last-child td {
+      @apply border-b-0;
+    }
+
+    @media (width < 64rem) {
+      &,
+      tbody,
+      tr,
+      td {
+        display: block;
+      }
+      thead {
+        @apply sr-only;
+      }
+      tr {
+        @apply mb-3 rounded-md border border-slate-200 p-3 last:mb-0;
+      }
+      td {
+        @apply border-0 py-1 pr-0;
+      }
+      td[data-label]::before {
+        content: attr(data-label);
+        @apply block font-sans text-xs text-slate-500;
+      }
+    }
+  }
+}

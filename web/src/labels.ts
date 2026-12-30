@@ -1,4 +1,5 @@
 import type { Category } from './company.js';
+import type { Tone } from './ui.js';
 
 export const STATUS: Record<string, string> = {
   active: 'Чинний',
@@ -9,12 +10,12 @@ export const STATUS: Record<string, string> = {
   unknown: 'Невідомо',
 };
 
-export const STATUS_COLOR: Record<string, string> = {
-  active: 'text-green-700',
-  expiring: 'text-amber-700',
-  expired: 'text-red-700',
-  revoked: 'text-red-700',
-  blocked: 'text-red-700',
+export const STATUS_TONE: Record<string, Tone> = {
+  active: 'green',
+  expiring: 'amber',
+  expired: 'red',
+  revoked: 'red',
+  blocked: 'red',
 };
 
 export const CATEGORY: Record<Category, string> = {
